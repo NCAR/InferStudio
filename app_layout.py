@@ -307,11 +307,16 @@ _SECTION_STYLES = {
 
 
 def _sidebar_section(title, *objects, aside=None):
-    """A titled, outlined group of sidebar controls. `aside`, if given,
-    sits at the right-hand end of the title line."""
-    heading = pn.pane.HTML(
-        f"<h2 style='margin: 0; font-size: 14px; font-weight: bold;'>{title}</h2>",
-        margin=(5, 5, 0, 5))
+    """A titled, outlined group of sidebar controls. `title` is the title
+    text, or a component to use as the title (the Time section's, which
+    changes). `aside`, if given, sits at the right-hand end of the title
+    line."""
+    if isinstance(title, str):
+        heading = pn.pane.HTML(
+            f"<h2 style='margin: 0; font-size: 14px; font-weight: bold;'>{title}</h2>",
+            margin=(5, 5, 0, 5))
+    else:
+        heading = title
     if aside is not None:
         heading = pn.Row(heading, pn.HSpacer(), aside,
                          sizing_mode="stretch_width", margin=0)
@@ -883,7 +888,7 @@ def build_content(data_dir):
         video_export.modal,
         _sidebar_section("Datasets", browser.panel,
                          load_suite_dialog.open_button, load_suite_dialog.modal),
-        _sidebar_section("Time", controls.time_panel(),
+        _sidebar_section(controls.time_heading(), controls.time_panel(),
                          aside=controls.time_count()),
         _sidebar_section("Variable", controls.variable_panel()),
         _sidebar_section("Differences", diff_slot),

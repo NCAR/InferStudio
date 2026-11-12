@@ -77,6 +77,10 @@ for deciding whether to upgrade.
 
 ### Changed
 
+- Dragging the Visualization time slider no longer loads every step it
+  passes over. The timestamp dropdown and step number follow the handle,
+  and the plots load the step it's on when the mouse is released.
+
 - WeatherExample is now a 10-day forecast (41 steps of 6 hours), not 18
   hours. Its statistics cover the steps whose valid time has passed; the
   Statistics tab likewise skips steps still in the future, which have no
