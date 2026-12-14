@@ -1,11 +1,14 @@
-# Climate analysis
+# Climate diagnostics
 
-The **Climate** sub-tab of the Analysis tab looks at a run's climate rather
-than its day-to-day weather: means over months and seasons, how they vary
-with latitude and height, and how the models differ. Forecast scores against
-an analysis (the Basic and credit-verify sub-tabs) don't apply to a
+The **Climate Diagnostics** sub-tab of the Analysis tab looks at a run's
+climate rather than its day-to-day weather: means over months and seasons, how
+they vary with latitude and height, and how the models differ. Forecast scores
+against an analysis (the Basic and credit-verify sub-tabs) don't apply to a
 free-running climate model, whose weather soon parts from the real
 atmosphere's.
+
+To compare a run with observations instead, use the **Climate vs ERA5**
+sub-tab beside it (see {doc}`statistics`).
 
 It works on the variable picked in the sidebar, for every model in the suite
 that has it, and has two parts:

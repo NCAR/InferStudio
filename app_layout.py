@@ -1,13 +1,12 @@
 # app_layout.py
 import os
-import base64
 import warnings
 import panel as pn
 import param
 import pandas as pd
 import xarray as xr
 from pathlib import Path
-from functools import lru_cache, partial
+from functools import partial
 from panel.theme.base import Inherit
 from panel.widgets.button import _ButtonBase
 
@@ -19,41 +18,20 @@ from visualization.datasetPlot import DatasetPlot2, SharedPlotControls
 from visualization.forecastStatsPanel import ForecastStatsPanel
 from visualization.wb2StatsPanel import WB2StatsPanel
 from visualization.climatePanel import ClimatePanel
+from visualization.climateStatsPanel import ClimateStatsPanel, suite_kind
 from visualization.loadSuiteDialog import LoadSuiteDialog
 from visualization.videoExport import VideoExportPanel
-from visualization.plotGrid import (
-    PlotGrid, PlotGridState, CLIM_UNSET, ASPECT, AUTOSIZE_TAG,
-    PANEL_FRAME_WIDTH, MAX_PANEL_FRAME_WIDTH)
+from visualization.plotGrid import PlotGrid, PlotGridState, CLIM_UNSET
+from jsComponents import (
+    TabBusyOverlay, WheelScrollPassthrough, SliderTooltipClamp,
+    PlotGridAutoSize)
 from visualization.earth2StudioPlot import close_dataset_cache
 
 from inference.commandRunner import CommandRunner
 from inference.inferenceTab import InferenceTab
-from tabStyles import TAB_HEADER_CSS, BUSY_TAB_CSS, set_tab_busy
-from job_status import job_clock, install_disconnect_notice
+from tabStyles import (TAB_HEADER_CSS, BUSY_TAB_CSS, DISABLED_TAB_CSS, set_tab_busy,
+                       set_tab_disabled)
 from usage_log import log_event, log_session_start, Debounced
-
-# --- Static asset locations ------------------------------------------------
-# Resolved relative to THIS module, not the process working directory, so the
-# paths hold regardless of where `panel serve` is launched from (OOD's
-# script.sh.erb does not necessarily cd into the repo root).
-_STATIC_DIR = Path(__file__).resolve().parent / "static"
-_LOGO_DIR = _STATIC_DIR / "logo"
-
-_MIME = {".png": "image/png", ".ico": "image/x-icon", ".svg": "image/svg+xml"}
-
-@lru_cache(maxsize=None)
-def logo_uri(name: str) -> str:
-    """Embed a file from static/logo as a data URI (proxy-prefix safe).
-
-    The trailing "#<filename>" fragment exists for Panel: its
-    _get_favicon_type() dispatches on the string suffix of the favicon
-    value and raises "favicon type not supported" for a bare data URI.
-    The fragment satisfies that check and is discarded by the browser
-    before the base64 payload is decoded.
-    """
-    path = _LOGO_DIR / name
-    data = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:{_MIME[path.suffix.lower()]};base64,{data}#{path.name}"
 
 def _resolve_dim(ds, *candidates):
     """Return the first candidate name that exists as a dimension in ds."""
@@ -228,6 +206,41 @@ def scan_datasets(data_dir):
     return metadata
 
 
+def _datasets_signature(data_dir):
+    """Changes whenever a dataset under data_dir is added, removed or
+    replaced. The nightly job swaps each example suite in by renaming its
+    .staging copy into place, which updates data_dir's own mtime as well as
+    the suite directory's."""
+    return (data_dir.stat().st_mtime_ns,
+            tuple(sorted((d.name, d.stat().st_mtime_ns)
+                         for d in dataset_dirs(data_dir))))
+
+
+def cached_scan_datasets(data_dir):
+    """scan_datasets, shared by every session in this server process.
+
+    Keyed on _datasets_signature, so a server that lives through the
+    nightly rerun of the examples rescans once instead of serving last
+    night's suites. Each session gets its own copy of the dict, since
+    build_content adds the session's own suites to it; the entries
+    themselves are only ever replaced, never edited, so a shallow copy
+    keeps sessions from seeing each other's.
+    """
+    data_dir = Path(data_dir)
+    try:
+        sig = _datasets_signature(data_dir)
+    except OSError as e:
+        print(f"Could not stat {data_dir}: {e}")
+        return {}
+    metadata = pn.state.as_cached(
+        # signature is only part of the cache key.
+        "inferstudio_example_scan",
+        lambda data_dir, signature: scan_datasets(data_dir),
+        data_dir=data_dir, signature=sig,
+    )
+    return dict(metadata)
+
+
 # --- Suite / control adapters ---------------------------------------------
 # scan_simulation_suite already produces everything PlotGrid needs; these two
 # helpers just reshape it, so the grid never has to know about the metadata
@@ -297,11 +310,16 @@ _SECTION_STYLES = {
 
 
 def _sidebar_section(title, *objects, aside=None):
-    """A titled, outlined group of sidebar controls. `aside`, if given,
-    sits at the right-hand end of the title line."""
-    heading = pn.pane.HTML(
-        f"<h2 style='margin: 0; font-size: 14px; font-weight: bold;'>{title}</h2>",
-        margin=(5, 5, 0, 5))
+    """A titled, outlined group of sidebar controls. `title` is the title
+    text, or a component to use as the title (the Time section's, which
+    changes). `aside`, if given, sits at the right-hand end of the title
+    line."""
+    if isinstance(title, str):
+        heading = pn.pane.HTML(
+            f"<h2 style='margin: 0; font-size: 14px; font-weight: bold;'>{title}</h2>",
+            margin=(5, 5, 0, 5))
+    else:
+        heading = title
     if aside is not None:
         heading = pn.Row(heading, pn.HSpacer(), aside,
                          sizing_mode="stretch_width", margin=0)
@@ -385,276 +403,6 @@ class _ShownDatasets(param.Parameterized):
     # Name of the dataset being loaded, "" when idle.
     loading = param.String(default="")
 
-class TabBusyOverlay(pn.custom.JSComponent):
-    """Overlay that also makes the rest of its tab inert while shown.
-
-    Covering the tab only stops the mouse - Tab-key focus and typing still
-    reach the widgets underneath. So while `html` is non-empty, the
-    component sets the `inert` attribute on its sibling elements (the tab
-    content it's laid over), which takes them out of the focus order and
-    blocks every kind of input, then clears it when `html` empties.
-    Siblings are found through the shadow root because Bokeh renders each
-    layout inside its own; the overlay's host sits in the same root as the
-    content it covers.
-
-    A button in `html` marked `data-busy-cancel` sends "cancel" to the
-    callbacks registered with on_msg, and disables itself so it reads as
-    in hand until the overlay clears.
-    """
-
-    html = param.String(default="")
-
-    _esm = """
-    export function render({ model, el }) {
-      const box = document.createElement("div");
-      el.appendChild(box);
-      function sync() {
-        const busy = model.html !== "";
-        box.innerHTML = model.html;
-        const cancel = box.querySelector("[data-busy-cancel]");
-        if (cancel) {
-          cancel.addEventListener("click", () => {
-            cancel.disabled = true;
-            cancel.textContent = "Cancelling\u2026";
-            model.send_msg("cancel");
-          });
-        }
-        const host = el.getRootNode().host;
-        const parent = host && host.parentNode;
-        if (!parent) return;
-        for (const sib of parent.children) {
-          if (sib !== host) sib.inert = busy;
-        }
-      }
-      model.on("html", sync);
-      // Layout may attach the host after render; re-sync once it has.
-      requestAnimationFrame(sync);
-      sync();
-    }
-    """
-
-class WheelScrollPassthrough(pn.custom.JSComponent):
-    """Lets the mouse wheel scroll the page anywhere over a plot except
-    its map area.
-
-    BokehJS's WheelZoomTool reports every wheel event over a figure as
-    handled - even when the cursor is on an axis, the title, a margin or
-    the colorbar, where zoom() does nothing - and Bokeh then cancels the
-    event, so the page can't scroll while the cursor is anywhere over a
-    plot. With the grid's plots stacked down the page, that left only
-    narrow gaps to scroll from.
-
-    One window-level capture listener, installed once per page, runs
-    before Bokeh's own. For a wheel over a plot but outside its frame it
-    stops the event reaching Bokeh without cancelling it, so the browser
-    scrolls as it would over plain page content. Over the frame it does
-    nothing and the wheel zooms as before. Being window-level, it covers
-    plots created later (a new suite, a re-render) without re-wiring, and
-    works when a plot scrolls under a cursor that hasn't moved.
-
-    Plot views are looked up from each document's models and cached by
-    their event layer (the element Bokeh listens on); the cache is only
-    rebuilt when an event arrives over a layer it hasn't seen.
-    """
-
-    _esm = """
-    export function render() {
-      if (window.__inferstudioWheelPassthrough) { return; }
-      window.__inferstudioWheelPassthrough = true;
-      let views = new Map();   // events layer element -> plot view
-      function rebuild() {
-        views = new Map();
-        for (const doc of window.Bokeh.documents) {
-          for (const m of doc.all_models) {
-            if (!("toolbar" in m && "renderers" in m && "left" in m)) { continue; }
-            const v = window.Bokeh.index.find_one(m);
-            if (v != null && v.canvas_view != null && v.frame != null) {
-              views.set(v.canvas_view.events_el, v);
-            }
-          }
-        }
-      }
-      window.addEventListener("wheel", (e) => {
-        const layer = e.composedPath().find(
-          (n) => n.classList != null && n.classList.contains("bk-events"));
-        if (layer == null) { return; }
-        if (!views.has(layer)) { rebuild(); }
-        const view = views.get(layer);
-        if (view == null) { return; }
-        const r = layer.getBoundingClientRect();
-        if (!view.frame.bbox.contains(e.clientX - r.left, e.clientY - r.top)) {
-          e.stopPropagation();
-        }
-      }, { capture: true, passive: true });
-    }
-    """
-
-class SliderTooltipClamp(pn.custom.JSComponent):
-    """Keeps a slider's drag tooltip inside the area that shows it.
-
-    Bokeh centres the tooltip over the handle, so near either end of the
-    sidebar's time slider a long timestamp ran off the sidebar's edge and
-    was clipped - off the screen, at the left end. While a slider is being
-    dragged this shifts its tooltip sideways, every frame, just enough to
-    sit inside the nearest clipping ancestor (and the window).
-
-    One window-level capture listener, installed once per page, so it
-    covers every slider, including ones created later. The shift uses the
-    CSS `translate` property, which adds to the tooltip's own centring
-    transform rather than replacing it.
-    """
-
-    _esm = """
-    const PAD = 2;   // px kept clear of the clipping edge
-
-    // Left and right edges of the visible area around el: the window,
-    // narrowed by every ancestor that clips horizontally. Walks out
-    // through Bokeh's shadow roots via their hosts.
-    function clipEdges(el) {
-      let left = 0, right = window.innerWidth;
-      for (let n = el.parentNode || el.host; n != null; n = n.parentNode || n.host) {
-        if (!(n instanceof Element)) { continue; }
-        if (getComputedStyle(n).overflowX === "visible") { continue; }
-        const r = n.getBoundingClientRect();
-        left = Math.max(left, r.left + n.clientLeft);
-        right = Math.min(right, r.left + n.clientLeft + n.clientWidth);
-      }
-      return [left, right];
-    }
-
-    function clamp(slider, edges) {
-      for (const tip of slider.querySelectorAll(".noUi-tooltip")) {
-        tip.style.translate = "";
-        const r = tip.getBoundingClientRect();
-        if (r.width === 0) { continue; }
-        const [left, right] = edges;
-        let dx = 0;
-        if (r.left < left + PAD) { dx = left + PAD - r.left; }
-        else if (r.right > right - PAD) { dx = right - PAD - r.right; }
-        if (dx !== 0) { tip.style.translate = `${dx}px 0`; }
-      }
-    }
-
-    export function render() {
-      if (window.__inferstudioSliderTooltipClamp) { return; }
-      window.__inferstudioSliderTooltipClamp = true;
-      let dragging = false;
-      window.addEventListener("pointerdown", (e) => {
-        const slider = e.composedPath().find(
-          (n) => n.classList != null && n.classList.contains("noUi-target"));
-        if (slider == null) { return; }
-        const edges = clipEdges(slider);
-        dragging = true;
-        // Bokeh shows the tooltip on the slider's own pointerdown, after
-        // this capture listener, so the first clamp waits a frame.
-        const tick = () => {
-          clamp(slider, edges);
-          if (dragging) { requestAnimationFrame(tick); }
-        };
-        requestAnimationFrame(tick);
-      }, { capture: true, passive: true });
-      const stop = () => { dragging = false; };
-      window.addEventListener("pointerup", stop, { capture: true, passive: true });
-      window.addEventListener("pointercancel", stop, { capture: true, passive: true });
-    }
-    """
-
-class PlotGridAutoSize(pn.custom.JSComponent):
-    """Grows the plot grid's maps to fill the window's width.
-
-    The panels are fixed-size figures (see PANEL_FRAME_WIDTH in plotGrid):
-    Bokeh's responsive sizing squeezed them into whatever the window left,
-    clipping colorbars and the right-hand column. This keeps them fixed-size
-    but picks the size in the browser - every figure tagged AUTOSIZE_TAG gets
-    the same frame width, chosen so the grid just fills the scrolling main
-    area, never below PANEL_FRAME_WIDTH (a narrower window still scrolls
-    sideways, as before) or above MAX_PANEL_FRAME_WIDTH, and the height
-    follows at ASPECT. The rasterized fields re-render at the new pixel
-    size, since rasterize() tracks the figure's size.
-
-    HoloViews only applies a figure's frame size when it is first drawn, so
-    later re-renders (a time-slider step, a new difference) don't undo it.
-
-    Runs on window resize, plus a once-a-second check that catches a new
-    suite's grid or anything else that changes the available width. Both
-    are cheap no-ops when the size is already right.
-    """
-
-    _esm = f"""
-    const TAG = {AUTOSIZE_TAG!r};
-    const MIN_W = {PANEL_FRAME_WIDTH}, MAX_W = {MAX_PANEL_FRAME_WIDTH};
-    const ASPECT = {ASPECT};
-    // Room left between the grid and the scroll area's right edge, for the
-    // card's padding and border.
-    const RIGHT_GAP = 36;
-
-    function scroller(el) {{
-      for (let n = el; n != null; n = n.parentNode || n.host) {{
-        if (n instanceof Element) {{
-          const ox = getComputedStyle(n).overflowX;
-          if (ox === "auto" || ox === "scroll") {{ return n; }}
-        }}
-      }}
-      return null;
-    }}
-
-    function fit() {{
-      const figs = [];
-      for (const doc of window.Bokeh.documents) {{
-        for (const m of doc.all_models) {{
-          if (!(m.tags || []).includes(TAG)) {{ continue; }}
-          const v = window.Bokeh.index.find_one(m);
-          if (v != null && v.el.isConnected && v.el.getBoundingClientRect().width > 0) {{
-            figs.push({{ m, v }});
-          }}
-        }}
-      }}
-      if (figs.length === 0) {{ return; }}
-      const grid = figs[0].v.parent;
-      const main = scroller(figs[0].v.el);
-      if (grid == null || main == null) {{ return; }}
-      // Everything but the frames - axes, titles, colorbars, the gaps
-      // between columns - measured from one layout pass, so the target
-      // doesn't depend on whether that layout has caught up with the last
-      // resize yet.
-      const cols = new Map();   // column left edge -> [widest figure, most non-frame space]
-      for (const {{ v }} of figs) {{
-        const r = v.el.getBoundingClientRect();
-        const key = Math.round(r.left);
-        const [w, extra] = cols.get(key) || [0, 0];
-        cols.set(key, [Math.max(w, r.width), Math.max(extra, r.width - v.frame.bbox.width)]);
-      }}
-      let colsWidth = 0, extras = 0;
-      for (const [w, extra] of cols.values()) {{ colsWidth += w; extras += extra; }}
-      const mr = main.getBoundingClientRect();
-      const gr = grid.el.getBoundingClientRect();
-      const gaps = gr.width - colsWidth;
-      const avail = (mr.left + main.clientWidth - RIGHT_GAP) - (gr.left + main.scrollLeft);
-      const cur = figs[0].m.frame_width;
-      const want = Math.max(MIN_W, Math.min(MAX_W, Math.floor((avail - gaps - extras) / cols.size)));
-      if (Math.abs(want - cur) < 4) {{ return; }}
-      for (const {{ m }} of figs) {{
-        m.frame_width = want;
-        m.frame_height = Math.round(want / ASPECT);
-      }}
-      // A plot doesn't re-lay itself out when its frame size changes; this
-      // recomputes the whole layout from the root, which also reports the
-      // new inner size to the server so rasterize() re-renders to match.
-      figs[0].v.invalidate_layout();
-    }}
-
-    export function render() {{
-      if (window.__inferstudioPlotGridAutoSize) {{ return; }}
-      window.__inferstudioPlotGridAutoSize = true;
-      let timer = null;
-      window.addEventListener("resize", () => {{
-        clearTimeout(timer);
-        timer = setTimeout(fit, 150);
-      }});
-      setInterval(fit, 1000);
-    }}
-    """
-
 def link_controls(controls, state):
     """Bridge SharedPlotControls -> PlotGridState.
 
@@ -732,8 +480,15 @@ def link_controls(controls, state):
         )
 
 
-def build_app(data_dir):
-    dataset_metadata = scan_datasets(data_dir)
+def build_content(data_dir):
+    """Build the app - the Visualization, Analysis and Inference tabs -
+    for one browser session, and return it for app_shell's slot.
+
+    Slow (seconds of widget building, and the first render loads the
+    example suite's fields), which is why panel_app.py calls it from an
+    onload callback after the page shell is already on screen.
+    """
+    dataset_metadata = cached_scan_datasets(data_dir)
     datasets = sorted(d.name for d in dataset_dirs(data_dir))
     browser = DatasetBrowser(datasets=datasets)
     meta_panel = DatasetMetadata(metadata=dataset_metadata)
@@ -788,6 +543,14 @@ def build_app(data_dir):
         controls._set_displayed_max(hi)
 
     grid_state.param.watch(_reflect_field_clim, "field_clim")
+
+    # The Analysis tab's Climate vs ERA5 maps are a grid of their own (see
+    # staticMapGrid), with their own state linked to the sidebar the same
+    # way, so they follow its colormap, Min/Max and boundaries. Not
+    # reflected back into the Min/Max boxes: those show the Visualization
+    # tab's range.
+    climate_map_state = PlotGridState()
+    link_controls(controls, climate_map_state)
 
     def sync_active(event):
         meta_panel.active_key = event.new
@@ -1070,6 +833,9 @@ def build_app(data_dir):
     # Which Analysis sub-tab is showing, kept across the rebuild on each
     # dataset change.
     _stats_tab = {"active": 0}
+    # The Climate vs ERA5 sub-tab's panel, torn down when a dataset change replaces
+    # it, so its maps stop listening to the shared climate_map_state.
+    _climate_panel = {}
     # Stats panels computing right now, for the Analysis tab's spinner.
     # Kept by id rather than per rebuild: a panel replaced by a dataset
     # change finishes its compute in the background, and clears itself.
@@ -1091,6 +857,9 @@ def build_app(data_dir):
 
     @pn.depends(shown.param.datasets)
     def stats_reactive(datasets):
+        prev = _climate_panel.pop("panel", None)
+        if prev is not None:
+            prev.teardown()
         if not datasets:
             return pn.pane.Markdown("### Select one or more datasets")
         ds = datasets[0]
@@ -1098,16 +867,34 @@ def build_app(data_dir):
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
         wb2 = WB2StatsPanel(
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
+        era5 = ClimateStatsPanel(
+            controls=controls, dataset_key=ds, metadata=dataset_metadata,
+            map_state=climate_map_state)
+        _climate_panel["panel"] = era5
         climate = ClimatePanel(
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
+        # A weather suite has no climate runs to compare with ERA5 or with
+        # each other, and a climate suite's runs can't be verified against
+        # GFS analysis, so each greys out the sub-tabs that don't apply. A
+        # suite mixing the two keeps them all.
+        disabled = {"weather": {2, 3}, "climate": {0, 1}}.get(
+            suite_kind(model_dirs_for(dataset_metadata.get(ds, {})) or [ds]), set())
+        active = _stats_tab["active"]
+        if active in disabled:
+            active = min(set(range(4)) - disabled)
         tabs = pn.Tabs(
             ("Basic", basic.panel()),
             ("credit-verify", wb2.panel()),
-            ("Climate", climate.panel()),
-            active=_stats_tab["active"],
+            ("Climate vs ERA5", era5.panel()),
+            ("Climate Diagnostics", climate.panel()),
+            active=active,
             sizing_mode="stretch_width",
-            stylesheets=[TAB_HEADER_CSS, BUSY_TAB_CSS],
+            stylesheets=[TAB_HEADER_CSS, BUSY_TAB_CSS, DISABLED_TAB_CSS],
         )
+        for i in disabled:
+            set_tab_disabled(tabs, i, True)
+        # Remembered only when picked, so a suite that forces another tab
+        # doesn't lose the one picked before it.
         tabs.param.watch(lambda e: _stats_tab.update(active=e.new), "active")
 
         def _on_spin(event, panel, index):
@@ -1115,7 +902,7 @@ def build_app(data_dir):
             (_stats_busy.add if event.new else _stats_busy.discard)(id(panel))
             _sync_tab_spinners()
 
-        for i, panel in enumerate((basic, wb2, climate)):
+        for i, panel in enumerate((basic, wb2, era5, climate)):
             panel.spinner.param.watch(partial(_on_spin, panel=panel, index=i), "value")
         return tabs
 
@@ -1139,7 +926,7 @@ def build_app(data_dir):
         video_export.modal,
         _sidebar_section("Datasets", browser.panel,
                          load_suite_dialog.open_button, load_suite_dialog.modal),
-        _sidebar_section("Time", controls.time_panel(),
+        _sidebar_section(controls.time_heading(), controls.time_panel(),
                          aside=controls.time_count()),
         _sidebar_section("Variable", controls.variable_panel()),
         _sidebar_section("Differences", diff_slot),
@@ -1333,119 +1120,18 @@ def build_app(data_dir):
     video_export.param.watch(_sync_tab_spinners, "busy")
     inference_tab.param.watch(_sync_tab_spinners, "busy")
     _sync_tab_spinners()
-    # `title` now only drives the browser tab text - the header title text is
-    # supplied by the wordmark image below, so it is no longer set to "".
-    template = pn.template.BootstrapTemplate(
-        title="InferStudio",
-        favicon=logo_uri("favicon.ico"),
-        header_background="#091422",
-        busy_indicator=None,
-    )
-    # InferStudio wordmark, replacing the plain-text HTML title pane. The
-    # HSpacer takes over the layout job the old pane's stretch_width was
-    # doing - pushing the spinner and NSF NCAR logo to the right edge.
-    template.header.append(
-        pn.pane.PNG(
-            str(_LOGO_DIR / "wordmark_dark.png"),
-            height=64,
-            width=161,
-            sizing_mode="fixed",
-            margin=(5, 0, 5, 10),
-        )
-    )
-    template.header.append(pn.layout.HSpacer())
-    busy_spinner = pn.indicators.LoadingSpinner(
-        value=False, width=20, height=20, color="light",
-        margin=(10, 10, 10, 0),
-    )
-    # Documentation and GitHub Discussions links. Both live in one pane with
-    # an explicit width: Panel sizes an HTML pane's box independently of its
-    # text, so separate panes let the longer label spill over its
-    # neighbours instead of pushing them aside.
-    _link_style = (
-        'style="display:inline-flex;align-items:center;gap:7px;'
-        'color:#DFEFF6;font-size:14px;font-weight:500;'
-        'text-decoration:none;white-space:nowrap;"'
-    )
-    _icon_attrs = (
-        'width="16" height="16" viewBox="0 0 16 16" fill="none" '
-        'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" '
-        'stroke-linejoin="round" aria-hidden="true"'
-    )
-    template.header.append(
-        pn.pane.HTML(
-            '<div style="display:flex;align-items:center;'
-            'justify-content:flex-end;gap:24px;">'
-            '<a href="https://inferstudio.readthedocs.io/" target="_blank" '
-            f'rel="noopener" title="InferStudio documentation" {_link_style}>'
-            f'<svg {_icon_attrs}>'
-            '<path d="M2 2.5h4a2 2 0 0 1 2 2v9a1.5 1.5 0 0 0-1.5-1.5H2z"/>'
-            '<path d="M14 2.5h-4a2 2 0 0 0-2 2v9a1.5 1.5 0 0 1 1.5-1.5H14z"/>'
-            '</svg>Docs</a>'
-            '<a href="https://github.com/NCAR/InferStudio/discussions" '
-            'target="_blank" rel="noopener" '
-            'title="Ask questions and share feedback on GitHub Discussions" '
-            f'{_link_style}>'
-            f'<svg {_icon_attrs}>'
-            '<path d="M2.5 3h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5'
-            'H2.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>'
-            '</svg>Questions &amp; Feedback</a>'
-            '</div>',
-            width=280,
-            sizing_mode="fixed",
-            # The header row is a non-wrapping flex row whose items all
-            # default to flex-shrink:1, so on narrower windows the browser
-            # squeezed this pane below its content and the labels ran under
-            # the spinner and logos. Pin it at its full width.
-            styles={
-                "display": "flex", "align-items": "center", "height": "100%",
-                "flex-shrink": "0", "min-width": "280px",
-            },
-            margin=(0, 40, 0, 0),
-        )
-    )
-    pn.state.sync_busy(busy_spinner)
-    # Remaining wall time of the OOD job, next to the spinner. Absent when
-    # running outside OOD, where there's no wall time.
-    clock = job_clock(margin=(0, 20, 0, 0), styles={
-        "display": "flex", "align-items": "center", "height": "100%",
-        "flex-shrink": "0",
-    })
-    if clock is not None:
-        template.header.append(clock)
-    template.header.append(busy_spinner)
-    template.header.append(
-        pn.pane.PNG(
-            str(_STATIC_DIR / "nsf_ncar_logo_padded.png"),
-            # In a new tab, like the Docs and Questions links: following it
-            # in this one would leave the running session.
-            link_url="https://ncar.ucar.edu/",
-            target="_blank",
-            alt_text="NSF NCAR",
-            height=45,
-            width=534,
-            sizing_mode="fixed",
-            margin=(5, 0, 5, 0),
-        )
-    )
-    # stretch_width + explicit CSS height:100%, not stretch_both - see the
-    # comment above vis/inference/tabs for why stretch_both silently
-    # breaks this exact chain.
-    template.main[:] = [pn.Column(
+    content = pn.Column(
         tabs, sizing_mode="stretch_width",
         styles={"height": "100%", "overflow": "hidden"},
-    )]
+    )
 
-    # Deferred via pn.state.onload rather than called directly here:
+    # Through pn.state.onload rather than called directly:
     # pn.state.notifications requires the browser session to be fully
-    # connected before it can actually display anything client-side.
-    # Calling .info(...) synchronously at this point in build_app() runs
-    # before that connection is guaranteed to be live, so the message was
-    # being silently dropped - this is why the welcome message never
-    # appeared on initial launch, while the (unrelated) notification fired
-    # from _on_new_output above worked fine, since by the time an
-    # inference run completes the session has obviously been live for a
-    # while already.
+    # connected before it can actually display anything client-side, and
+    # build_content can also be called while the document is still being
+    # built (__main__ below), where a direct .info(...) was silently
+    # dropped. When build_content runs from panel_app.py's own onload
+    # callback the session is already loaded, and onload runs this at once.
     def _show_welcome():
         if pn.state.notifications:
             pn.state.notifications.info(
@@ -1460,17 +1146,18 @@ def build_app(data_dir):
 
     pn.state.onload(_show_welcome)
 
-    # When the job hits its wall time the server dies with it, and the page
-    # would otherwise just stop responding with no explanation.
-    install_disconnect_notice()
-
     # earth2StudioPlot holds datasets open (dask-backed) so the grid's
     # DynamicMap callbacks don't reopen an mfdataset on every slider tick.
     # Release the file handles when the session ends - on a long-lived OOD
     # server these would otherwise accumulate across sessions.
     pn.state.on_session_destroyed(lambda ctx: close_dataset_cache())
 
-    return template
+    return content
+
 
 # To drop jupyter in the future:
-if __name__ == "__main__": build_app(DATA_DIR).servable()
+if __name__ == "__main__":
+    from app_shell import build_shell
+    _template, _slot = build_shell()
+    _slot[:] = [build_content(Path("/glade/campaign/cisl/vast/pearse/InferStudioExamples/"))]
+    _template.servable()

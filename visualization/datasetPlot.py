@@ -22,7 +22,8 @@ pn.extension(raw_css=[Path("static/styles.css").read_text()])
 # cf_convert writes it (WXFormer's is gathered into it by
 # cf_convert.wxformer_to_cf).
 EARTH2STUDIO_FORMAT_MODELS = {"AIFS", "Aurora", "Pangu", "FourCastNet3", "CAMulator",
-                              "DLESyMv0_ISCCP_ERA5", "GFS", "CESM2-LE", "WXFormerGen2"}
+                              "DLESyMv0_ISCCP_ERA5", "ACE2ERA5", "CBottleVideo", "GFS",
+                              "CESM2-LE", "WXFormerGen2"}
 
 
 def _schedule(fn):
@@ -79,6 +80,26 @@ def _dropdown_width(options):
     return max(80, (longest * 9) + 40)
 
 
+class _ReleaseLoadSlider(pn.widgets.IntSlider):
+    """IntSlider that knows whether the value change being handled came
+    from its handle being dragged in the browser.
+
+    While the handle is held, the browser sends `value` alone; on release
+    it sends `value_throttled`. Changes set from Python (playback, the
+    step buttons, the timestamp dropdown) touch only `value`, and never
+    arrive through _process_events, so `_dragging` is False for them.
+    """
+
+    _dragging = False
+
+    def _process_events(self, events):
+        self._dragging = "value" in events and "value_throttled" not in events
+        try:
+            super()._process_events(events)
+        finally:
+            self._dragging = False
+
+
 class SharedPlotControls(param.Parameterized):
     """Owns the Variable/Level selectors shared across every plot in the
     Visualization tab. Its choices are rebuilt from the union of variables
@@ -89,7 +110,11 @@ class SharedPlotControls(param.Parameterized):
     # The vertical dimension level_value is on: PRES_NAME (hPa) or
     # MODEL_LEV_NAME (a model's own levels, CAMulator's).
     level_dim = param.String(default=PRES_NAME)
+    # The step the plots show. Follows time_slider one tick behind - see
+    # _on_time_slider.
     time_index = param.Integer(default=0)
+    # True from a time step being picked until the plots show it.
+    time_loading = param.Boolean(default=False)
     colormap = param.String(default="")
     # None means "auto" (matplotlib's own per-plot scaling). Once the user
     # actually types into the Min/Max box, this becomes a real number and
@@ -122,7 +147,7 @@ class SharedPlotControls(param.Parameterized):
         # {variable: vertical dimension} for those same variables.
         self._level_dims = {}
 
-        self.time_slider = pn.widgets.IntSlider(
+        self.time_slider = _ReleaseLoadSlider(
             name="",
             start=0,
             end=1,
@@ -131,7 +156,10 @@ class SharedPlotControls(param.Parameterized):
             show_value=False,
             sizing_mode="stretch_width",
         )
-        self.time_slider.link(self, value="time_index")
+        # Not linked straight to time_index: see _on_time_slider.
+        self._time_token = 0
+        self.time_slider.param.watch(self._on_time_slider, "value")
+        self.time_slider.param.watch(self._on_time_slider_release, "value_throttled")
 
         # VCR controls under the slider. Playback is a server-side periodic
         # callback rather than Panel's Player, which steps on a browser
@@ -576,9 +604,75 @@ class SharedPlotControls(param.Parameterized):
         text = "Model level" if level_dim == MODEL_LEV_NAME else "Level (hPa)"
         return f"<b>{text}</b>"
 
+    def _on_time_slider(self, event):
+        """Show the new step as picked, then load it on the next tick.
+
+        Loading a step redraws every plot on the server thread, and Panel
+        only sends changes to the browser when the callback that made them
+        returns. Setting time_index right here, as a plain link did, held
+        the dropdown, the step number and the spinner back until the plots
+        were done. Instead this callback only updates those (the dropdown
+        through its link to the slider) and time_loading, so they reach the
+        browser at once, and time_index follows on the next tick. A step
+        dragged past before its turn comes is skipped.
+
+        While the slider handle is being dragged, nothing is loaded: the
+        dropdown and step number still follow it, and the step under the
+        handle loads when it's released (_on_time_slider_release).
+        """
+        if self.time_slider._dragging:
+            # Drop any step still waiting to load; the release loads one.
+            self._time_token += 1
+            self.time_loading = False
+            return
+        self._load_time_step()
+
+    def _on_time_slider_release(self, event):
+        self._load_time_step()
+
+    def _load_time_step(self):
+        self._time_token += 1
+        token = self._time_token
+        self.time_loading = True
+
+        def apply():
+            if token != self._time_token:
+                return
+            try:
+                self.time_index = self.time_slider.value
+            finally:
+                if token == self._time_token:
+                    self.time_loading = False
+
+        pn.state.execute(apply, schedule=True)
+
     def time_panel(self):
         """The time slider, playback buttons and timestamp dropdown."""
         return self._time_controls
+
+    @staticmethod
+    def _time_heading_html(value, disabled):
+        # A disabled slider has no steps to number (see update_choices).
+        step = "\u2013" if disabled else value
+        return (f"<h2 style='margin: 0; font-size: 14px; font-weight: bold;'>"
+                f"Time: <span style='font-weight: normal;'>{step}</span></h2>")
+
+    def time_heading(self):
+        """The Time section's title, "Time: <step index>", with a spinner
+        beside it while that step loads."""
+        spinner = pn.indicators.LoadingSpinner(
+            value=True, width=16, height=16, color="primary",
+            visible=self.param.time_loading, margin=(6, 0, 0, 6),
+        )
+        return pn.Row(
+            pn.pane.HTML(
+                pn.bind(self._time_heading_html, self.time_slider.param.value,
+                        self.time_slider.param.disabled),
+                margin=(5, 0, 0, 5),
+            ),
+            spinner,
+            margin=0,
+        )
 
     @staticmethod
     def _step_count_html(end, disabled):

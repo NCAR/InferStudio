@@ -1,5 +1,6 @@
-"""The Analysis tab's Climate sub-tab: climate diagnostics of the selected
-variable for each model in the suite, and the ADF report as a batch job.
+"""The Analysis tab's Climate Diagnostics sub-tab: climate diagnostics of
+the selected variable for each model in the suite, and the ADF report as a
+batch job.
 
 Interactive (computed here, saved with the suite; see climateDiagnostics):
 

@@ -93,33 +93,13 @@ from usage_log import log_event, short_error
 hv.extension("bokeh")
 
 
-# Panel geometry.
-#
-# Panels are fixed-size rather than responsive. Responsive panels shrank to
-# whatever width the window left over after the sidebar, which made the maps
-# tiny and - because Bokeh sizes the colorbar and axis labels OUTSIDE the
-# responsive box - clipped the colorbar annotations and the right-hand
-# column. Fixed frames keep the maps legible; the main area scrolls
-# horizontally (see app_layout's `main`) when they don't fit.
-#
-# frame_width/frame_height size the data area only, so the colorbar, its
-# label and the axes are added around it at their natural size and are
-# never squeezed. The 2:1 ratio matches GLOBAL_EXTENT. This sets the
-# plot's rendered shape, not data_aspect, which would constrain the axis
-# RANGES and fight zooming into any region that isn't 2:1.
-ASPECT = 2.0
-PANEL_FRAME_WIDTH = 560
+# Panel geometry. ASPECT, PANEL_FRAME_WIDTH, MAX_PANEL_FRAME_WIDTH and
+# AUTOSIZE_TAG live in jsComponents, next to the PlotGridAutoSize
+# component whose JS is built from them - see there for what they mean.
+from jsComponents import (  # noqa: E402
+    ASPECT, PANEL_FRAME_WIDTH, MAX_PANEL_FRAME_WIDTH, AUTOSIZE_TAG)
 PANEL_FRAME_HEIGHT = int(PANEL_FRAME_WIDTH / ASPECT)
 COLORBAR_WIDTH = 12
-
-# PANEL_FRAME_WIDTH is the smallest a panel gets, not its only size: in the
-# browser, app_layout's PlotGridAutoSize widens every figure tagged
-# AUTOSIZE_TAG to fill the space the window leaves, up to
-# MAX_PANEL_FRAME_WIDTH, keeping ASPECT. Still fixed-size figures, just
-# resized from outside - see PlotGridAutoSize for why that's not Bokeh's own
-# responsive sizing.
-MAX_PANEL_FRAME_WIDTH = 1600
-AUTOSIZE_TAG = "plotgrid-autosize"
 
 DEFAULT_CMAP = vaporColormaps.colormap(vaporColormaps.DEFAULT)
 # Moreland's cool-warm, as VAPOR computes it (see vaporColormaps).

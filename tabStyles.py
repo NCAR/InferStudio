@@ -44,3 +44,22 @@ def set_tab_busy(tabs, index, busy):
     classes = [c for c in tabs.css_classes if c != cls] + ([cls] if busy else [])
     if classes != list(tabs.css_classes):
         tabs.css_classes = classes
+
+
+# A greyed-out tab that can't be clicked, for a tab that has nothing to
+# show for what's selected. Toggled by set_tab_disabled, like the spinner.
+DISABLED_TAB_CSS = "".join(f"""
+    :host(.tab-disabled-{i}) .bk-tab:nth-child({i + 1})""" + ("," if i < _MAX_BUSY_TABS - 1 else "")
+                           for i in range(_MAX_BUSY_TABS)) + """ {
+        opacity: 0.4; pointer-events: none; cursor: default;
+    }
+"""
+
+
+def set_tab_disabled(tabs, index, disabled):
+    """Grey out tab `index` of a pn.Tabs that has DISABLED_TAB_CSS among its
+    stylesheets, so it can't be picked. Doesn't change the active tab."""
+    cls = f"tab-disabled-{index}"
+    classes = [c for c in tabs.css_classes if c != cls] + ([cls] if disabled else [])
+    if classes != list(tabs.css_classes):
+        tabs.css_classes = classes

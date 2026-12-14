@@ -98,12 +98,13 @@ variable, level, and lead time.
 
 ### Analysis
 
-Scores against a GFS reference, in two sub-tabs: **Basic** (RMSE and CRPS) and
-**credit-verify** (WeatherBench2-style latitude-weighted RMSE and bias, by
-region). See {doc}`statistics`.
+Four sub-tabs. **Basic** (RMSE and CRPS) and **credit-verify**
+(WeatherBench2-style latitude-weighted RMSE, bias and ACC, by region) score
+weather forecasts against GFS analysis; **Climate vs ERA5** compares climate
+runs with ERA5's 1991–2020 climatology. See {doc}`statistics`.
 
-A third sub-tab, **Climate**, holds climate diagnostics: global means, period
-and seasonal means, zonal means and differences between models. It also
+**Climate Diagnostics** compares climate runs with each other: global means,
+period and seasonal means, zonal means and differences between models. It also
 submits the AMWG Diagnostics Framework (ADF) as a batch job. See
 {doc}`climate-analysis`.
 

@@ -13,13 +13,33 @@ for deciding whether to upgrade.
 
 ### Added
 
-- A Climate sub-tab on the Analysis tab. For the selected variable it shows
-  global means through the run, maps of the mean over the whole run, a season,
-  a year or a month, and zonal means (latitude-pressure sections for 3D
-  fields), each with differences from a reference model. It uses xcdat for
-  area weights and regridding, and geocat-comp to put CAMulator's and
-  CESM2-LE's model levels on pressure levels. Results are saved with the
-  suite. The sub-tab also submits the AMWG Diagnostics Framework (ADF) as a
+- The **Weather** sub-tab of the Inference tab can save MSL, Z500, TCWV, 6-hour
+  precipitation (AIFS only) and the 10 m wind components. A model that doesn't
+  have a variable greys its button out, or turns it orange when only some of
+  the selected models have it. Accumulations such as `tp06` are no longer
+  read as a variable on pressure level 6.
+
+- A **Climate vs ERA5** sub-tab on the Analysis tab compares each model's run
+  with ERA5's 1991-2020 climatology: its global mean through the run against
+  ERA5's seasonal cycle and year-to-year spread, its zonal mean, a map of its
+  time-mean bias, and the bias, RMSE and pattern correlation of its time mean.
+  The nightly ClimateExample has them computed.
+
+- The credit-verify sub-tab adds anomaly correlation (ACC), with anomalies
+  taken from the same ERA5 climatology. Its saved stats from before are
+  recomputed.
+
+- `scripts/buildEra5Climatology.py` builds that climatology (monthly means,
+  1 degree, from NCAR RDA's ERA5 monthly means).
+
+- A **Climate Diagnostics** sub-tab on the Analysis tab. For the selected
+  variable it shows global means through the run, maps of the mean over the
+  whole run, a season, a year or a month, and zonal means (latitude-pressure
+  sections for 3D fields), each with differences from a reference model. It
+  uses xcdat for area weights and regridding, and geocat-comp to put
+  CAMulator's and CESM2-LE's model levels on pressure levels. Results are
+  saved with the suite (and precomputed for the nightly ClimateExample). The
+  sub-tab also submits the AMWG Diagnostics Framework (ADF) as a
   Casper batch job, against CESM2-LE's monthly output or observations, and
   shows its figures and table of global means when the job finishes.
 
@@ -50,6 +70,15 @@ for deciding whether to upgrade.
   1–4 per row by hand. The ▲/▼ arrows beside each simulation set its order in
   the video, and a preview shows the frame — with any empty space in grey —
   before exporting.
+
+- A variable only some of the selected models output can be selected again:
+  its button turns orange, with a tooltip naming the models that don't output
+  it (and so can't be compared on it). Only a variable no selected model
+  outputs is disabled.
+
+- ACE2-ERA5 and cBottle Video on the Climate tab. ACE2 starts from the ERA5
+  states shipped with it (any month of 1940, 1950, 1979, 2001 or 2020); cBottle
+  runs unconditioned from any month of 1940-2022.
 
 - DLESyM v0 (ISCCP-ERA5) on the Climate tab, beside CAMulator. The start date
   is now a year and month that every selected model can start from; Z500,
@@ -88,6 +117,10 @@ for deciding whether to upgrade.
 - Lead-time slider in the time picker, replacing the earlier absolute-time entry.
 
 ### Changed
+
+- Dragging the Visualization time slider no longer loads every step it
+  passes over. The timestamp dropdown and step number follow the handle,
+  and the plots load the step it's on when the mouse is released.
 
 - WeatherExample is now a 10-day forecast (41 steps of 6 hours), not 18
   hours. Its statistics cover the steps whose valid time has passed; the

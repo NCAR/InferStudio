@@ -43,6 +43,7 @@ from cf_convert import variable_long_name
 from dimensions import level_text
 from visualization import vaporColormaps
 from visualization.earth2StudioPlot import load_e2s_field, plot_e2s_field
+from jsComponents import BrowserDownload
 from usage_log import log_event, short_error
 
 DEFAULT_FRAMES_PER_SECOND = 2.0
@@ -413,40 +414,6 @@ def _preview(frame, target):
     fill = (fw * scale) * (fh * scale) / (tw * th)
     return canvas, fill
 
-
-class BrowserDownload(pn.custom.JSComponent):
-    """Saves a file to the user's machine without a second click.
-
-    FileDownload only starts a download when its own button is clicked, so
-    it can't follow on from an export that finishes in the background.
-    Setting `data` (base64) here makes the browser save it as `filename`
-    straight away. `filename` must be set before `data`. The browser clears
-    `data` once saved, so the session doesn't keep a copy of the video.
-    """
-
-    data = param.String(default="")
-    filename = param.String(default="download")
-    mime = param.String(default="application/octet-stream")
-
-    _esm = """
-    export function render({ model }) {
-      model.on("data", () => {
-        if (!model.data) return;
-        const bin = atob(model.data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const url = URL.createObjectURL(new Blob([bytes], { type: model.mime }));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = model.filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-        model.data = "";
-      });
-    }
-    """
 
 
 # --------------------------------------------------------------------------

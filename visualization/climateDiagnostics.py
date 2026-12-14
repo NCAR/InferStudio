@@ -1,5 +1,5 @@
-"""Climate diagnostics for the Analysis tab's Climate sub-tab: the
-computation, kept apart from the Panel code in climatePanel.py.
+"""Climate diagnostics for the Analysis tab's Climate Diagnostics sub-tab:
+the computation, kept apart from the Panel code in climatePanel.py.
 
 A model's run is reduced once per variable to what every view needs:
 

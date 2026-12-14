@@ -75,10 +75,26 @@ offers months that every selected model can start from.
     `deterministic()`; the ocean's SST is valid every 48 hours and is held at
     its last value in between. Its 0.25 degree output is interpolated from
     the HEALPix grid, so it's saved every 4th point, on a 1 degree grid.
+* - **ACE2-ERA5** (`ACE2ERA5`)
+  - ERA5 states shipped with it: any month of 1940, 1950, 1979, 2001 or 2020
+  - Ai2's climate emulator, 1 degree, 8 model layers, forced by ERA5's SST,
+    sea ice and CO2 (1940-2022), so a run must end by 31 December 2022. Its
+    initial states and forcing are kept in the shared model cache
+    (`inference/ace2Data.py`). No Z500 (it has geopotential height) or T850;
+    10 m wind is saved as u10m and v10m.
+* - **cBottle Video** (`CBottleVideo`)
+  - Nothing: runs unconditioned, any month 1940-2022
+  - NVIDIA's video diffusion model on a HEALPix grid of about 1 degree,
+    driven by the AMIP SST shipped with it (to December 2022), so a run must
+    end by 10 December 2022. Generative, so a run is one plausible climate for
+    its dates, not a forecast. U, V, T and Z on 8 pressure levels; msl, not
+    sp; no humidity on levels. Saved on a 1 degree grid, like DLESyM.
 :::
 
-A variable the Climate tab offers that a model doesn't have is left out of its
-output, with a warning in its log.
+A variable some of the selected models don't have can still be chosen: its
+button turns orange, and its tooltip names the models that lack it. Those
+models leave it out of their output, with a warning in their logs, so it can't
+be compared with them. A variable none of the selected models have is disabled.
 
 ## MILES-CREDIT models
 

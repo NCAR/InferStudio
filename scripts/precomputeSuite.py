@@ -9,7 +9,10 @@ otherwise compute when asked, for one simulation suite:
   RMSE/CRPS and the WeatherBench2 scores) for every variable and level of
   every model the Analysis tab can verify, saved where it looks for them
   (forecastStatsPanel.save_stats);
-- the Climate sub-tab's climate diagnostics for every variable of every
+- the Climate vs ERA5 sub-tab's statistics (climateStatsPanel) for each
+  climate model's fields that ERA5's climatology has. Its other fields (a
+  model's own levels) are quick to compute in the tab when picked;
+- the Climate Diagnostics sub-tab's diagnostics for every variable of every
   climate model (climateDiagnostics.save_climate).
 
 Each is saved where the tab looks for it, so opening the suite shows it
@@ -46,16 +49,9 @@ from visualization.forecastStatsPanel import (
     EARTH2STUDIO_FORMAT_MODELS as VERIFIABLE_MODELS, STATS_DIRNAME, STATS_VERSION,
     basic_scores, compute_model_stats, load_saved_stats, save_stats)
 from visualization.modelDiff import compute_model_difference
-from visualization import wb2StatsPanel
+from visualization import era5Climatology, wb2StatsPanel
+from visualization import climateStatsPanel
 from visualization import climateDiagnostics
-from inference.inferenceTab import CLIMATE_MODEL_LIST
-from inference.cesm2leRunner import CLIMATE_PHYSICAL_MODEL_LIST
-
-# Models whose climate diagnostics are precomputed. The Climate sub-tab
-# offers them for any model, but a weather model's 10-day forecast has
-# little climate to show, and computing them for every weather variable
-# would add a lot to the nightly job for little use.
-CLIMATE_MODELS = set(CLIMATE_MODEL_LIST) | set(CLIMATE_PHYSICAL_MODEL_LIST)
 
 # The Analysis tab's two methods: (name, saved under, version, score, columns).
 STATS_METHODS = [
@@ -136,9 +132,41 @@ def compute_stats(suite_dir):
     return failed
 
 
+CLIMATE_MODELS = climateStatsPanel.CLIMATE_MODELS
+
+
+def compute_climate_stats(suite_dir):
+    """The Climate vs ERA5 sub-tab's statistics for every field of every
+    climate model that ERA5's climatology has. Returns the number that
+    failed."""
+    if not era5Climatology.available():
+        log("No ERA5 climatology; skipping the climate statistics.")
+        return 0
+    failed = 0
+    for model in suite_models(suite_dir, CLIMATE_MODELS):
+        model_dir = suite_dir / model
+        for var, level in stats_fields(model_dir):
+            if not era5Climatology.has_reference(var, level or None):
+                continue
+            if climateStatsPanel.load_saved(model_dir, var, level) is not None:
+                continue
+            label = f"{model} {var}" + (f" {level} hPa" if level else "")
+            started = time.time()
+            try:
+                ds = climateStatsPanel.compute_climate_stats(model_dir, var, level)
+                climateStatsPanel.save(model_dir, var, level, ds)
+            except Exception as e:
+                log(f"{label} (climate): failed: {e}")
+                failed += 1
+                continue
+            log(f"{label} (climate): {time.time() - started:.0f} s")
+    return failed
+
+
 def compute_climate(suite_dir):
-    """Climate diagnostics for every variable of every climate model.
-    Returns the number of (model, variable)s that failed."""
+    """The Climate Diagnostics sub-tab's diagnostics for every variable of
+    every climate model. Returns the number of (model, variable)s that
+    failed."""
     failed = 0
     for model in suite_models(suite_dir, CLIMATE_MODELS):
         model_dir = suite_dir / model
@@ -153,10 +181,10 @@ def compute_climate(suite_dir):
                 result = climateDiagnostics.compute_climate(model_dir, var)
                 climateDiagnostics.save_climate(model_dir, var, result)
             except Exception as e:
-                log(f"{model} {var} (climate): failed: {e}")
+                log(f"{model} {var} (climate diagnostics): failed: {e}")
                 failed += 1
                 continue
-            log(f"{model} {var} (climate): {time.time() - started:.0f} s")
+            log(f"{model} {var} (climate diagnostics): {time.time() - started:.0f} s")
     return failed
 
 
@@ -179,6 +207,7 @@ def main(argv=None):
         failed += compute_diffs(suite_dir)
     if not args.no_stats:
         failed += compute_stats(suite_dir)
+        failed += compute_climate_stats(suite_dir)
     if not args.no_climate:
         failed += compute_climate(suite_dir)
     log(f"Done; {failed} failed." if failed else "Done.")

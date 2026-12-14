@@ -31,7 +31,7 @@ event, and that event's own fields. Events:
     video_export     an export finished, was cancelled or failed
     stats_compute    a Compute Stats press on either Analysis sub-tab
     stats_region     credit-verify region picked
-    climate_compute  a Compute press on the Analysis tab's Climate sub-tab
+    climate_compute  a Compute press on the Climate Diagnostics sub-tab
     climate_view     its period, reference model or level changed
     adf_submit / adf_cancel
                      an ADF batch job submitted (or failing to) / cancelled

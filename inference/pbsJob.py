@@ -150,6 +150,12 @@ RUN_TIME = {
     # A guess: about CAMulator's speed, but it fetches 2 days of ERA5 at
     # 0.25 degrees to start.
     'DLESyMv0_ISCCP_ERA5': (900, 1, 6),
+    # ACE2 measured on a Derecho A100 40GB: 140 s to start, 0.12 s a step;
+    # it also reads a year of forcing (0.55 GB, ~10 s) at each new year.
+    'ACE2ERA5':     (240, 0.3, 6),
+    # cBottle measured likewise: 190 s to start, 6.2 s a step (18 diffusion
+    # steps for every 11 frames it makes), so about 2.5 hours a year.
+    'CBottleVideo': (300, 6.5, 6),
     'WXFormer':     (600, 6, 1),
     'WXFormerGen2': (600, 6, 1),
 }

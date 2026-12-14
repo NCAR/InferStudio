@@ -20,6 +20,10 @@ START_NOTES = {
                   "2014: the dates it comes with starting conditions for."),
     'DLESyMv0_ISCCP_ERA5': ("**DLESyM** can start in any month from February 1940 "
                             "to December 2022, the years of the ERA5 data it starts from."),
+    'ACE2ERA5': ("**ACE2-ERA5** can start in any month of 1940, 1950, 1979, 2001 "
+                 "or 2020: the years it comes with starting conditions for."),
+    'CBottleVideo': ("**cBottle** can start in any month from 1940 to 2022, the "
+                     "years of the SST it's driven by."),
     'CESM2-LE': ("**CESM2-LE** can start in any month from 1850 to 2014, the "
                  "historical part of its simulations."),
 }
@@ -33,6 +37,9 @@ END_NOTES = {
                   "run or use cyclic forcing."),
     'CESM2-LE': ("CESM2-LE's historical runs end at {limit:%Y-%m-%d %H}Z; "
                  "shorten the run."),
+    'ACE2ERA5': ("ACE2-ERA5's forcing ends at {limit:%Y-%m-%d %H}Z; shorten the run."),
+    'CBottleVideo': ("cBottle's SST ends in December 2022, so a run must end by "
+                     "{limit:%Y-%m-%d %H}Z; shorten the run."),
 }
 
 MEMBER_DESCRIPTION = (

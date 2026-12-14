@@ -4,16 +4,26 @@ The statistics panel scores loaded forecast output against a reference analysis
 and tabulates the result by lead time. It is the quantitative half of the
 comparison workflow that the plots handle qualitatively.
 
-It has two sub-tabs, each with its own **Compute Stats** button:
+It has four sub-tabs, each with its own **Compute** button:
 
 - **Basic** — RMSE and CRPS, as plain averages over the grid.
-- **credit-verify** — WeatherBench2-style latitude-weighted RMSE and bias,
-  globally and by latitude band, computed with the scoring code from
-  [credit-verify](https://github.com/NCAR/credit-verify). See
-  [below](#credit-verify-weatherbench2).
+- **credit-verify** — WeatherBench2-style latitude-weighted RMSE, bias and
+  anomaly correlation (ACC), globally and by latitude band, computed with the
+  scoring code from [credit-verify](https://github.com/NCAR/credit-verify).
+  See [below](#credit-verify-weatherbench2).
+- **Climate vs ERA5** — for climate runs: each model's mean state and seasonal
+  cycle against ERA5's 1991–2020 climatology. See [below](#climate-statistics).
+- **Climate Diagnostics** — for climate runs: the models compared with each
+  other (period, seasonal and zonal means and their differences), and the AMWG
+  Diagnostics Framework (ADF) as a batch job. See {doc}`climate-analysis`.
 
-Both are saved with the suite, separately, so each sub-tab shows its own saved
+Each is saved with the suite, separately, so each sub-tab shows its own saved
 results as soon as you select a variable.
+
+Only the sub-tabs that apply can be picked: a suite of weather models greys out
+the two climate sub-tabs, and a suite of climate models (CAMulator, DLESyM,
+ACE2, cBottle, CESM2-LE) greys out Basic and credit-verify. A suite mixing the
+two keeps all four.
 
 ## The reference
 
@@ -85,6 +95,11 @@ The credit-verify sub-tab scores each lead time the way
 - **Bias** — the mean of forecast minus analysis, weighted the same way. Positive
   means the forecast runs high.
 
+- **ACC** — the anomaly correlation coefficient: the latitude-weighted
+  correlation between the forecast's and the analysis's departures from
+  climatology. 1 is a perfect pattern match; 0.6 (the dashed line) is the
+  usual threshold for a useful forecast.
+
 Each is computed for four regions, chosen with the selector beside the button:
 global, the tropics (20°S–20°N), and the northern (20–90°N) and southern
 (90–20°S) extratropics. All four are computed and saved together, so switching
@@ -92,7 +107,24 @@ regions doesn't recompute.
 
 The reference is still GFS analysis, not ERA5 as in WeatherBench2 itself, so
 these scores aren't directly comparable with published WeatherBench2 results.
-Anomaly correlation (ACC) isn't offered yet: it needs an ERA5 climatology.
+
+### The climatology behind ACC
+
+ACC's anomalies are departures from [ERA5's 1991–2020 climatology](#the-era5-climatology),
+which holds a mean for each calendar month. It's interpolated in time between
+mid-month values to each valid time, and in space onto the analysis's grid.
+WeatherBench2 instead uses a climatology for each day of the year and hour of
+the day. Two consequences:
+
+- A monthly climatology has no diurnal cycle, so for fields with a strong one
+  (2 m and skin temperature) the day–night cycle stays in both anomalies and
+  raises ACC. The panel warns about this for those fields. Compare their ACC
+  between models, not with published values.
+- Fields on a model's own levels, and any ERA5 doesn't have, get RMSE and bias
+  but no ACC.
+
+Stats computed before ACC was added are recomputed: **Compute Stats** fetches
+GFS again for them.
 
 ## Reading the plots
 
@@ -112,6 +144,67 @@ When a suite includes GFS, it is scored against GFS analysis like the AI
 models, but that analysis is GFS's own starting point: its error starts at zero
 and stays low at short leads. Read the GFS line as a reference, not as a fair
 skill comparison. The panel says so above the plots.
+
+## Climate statistics
+
+A climate model's run doesn't follow the observed weather, so scoring it step
+by step against an analysis says little. The Climate vs ERA5 sub-tab compares its
+statistics with ERA5's instead, for the selected variable and level over each
+model's whole run:
+
+- **Global mean** at each step, area-weighted, against ERA5's for the same time
+  of year (the dashed line), with ERA5's year-to-year spread (±1σ of a month's
+  global mean) shaded around it. A run outside the band is warmer, wetter or
+  cloudier than any typical year.
+- **Zonal mean** of the run's time mean, against ERA5's for the same part of the
+  year, with its spread.
+- **Maps** of each model's time mean minus ERA5's (its bias). Buttons above
+  them switch to each model's time mean, or to ERA5's. They work just like the
+  Visualization tab's maps: scroll to zoom and drag to pan (all panels
+  together), double-click to reset, drag a colorbar to rescale and double-click
+  it to reset, and read every panel's value under the cursor in the readout
+  above them. They follow the sidebar's colormap, Min/Max and boundaries. Bias
+  maps, like the Visualization tab's differences, always use the diverging
+  colormap, centred on zero.
+- A table of each model's **global mean**, ERA5's, the **bias** (their
+  difference), the **RMSE** of the time-mean map against ERA5's, and the
+  **pattern correlation** of the two maps once their global means are removed.
+  All are area-weighted.
+
+Where ERA5 has no data (SST over land), the model's points are left out of
+every mean too, so both sides average over the same area.
+
+Things to keep in mind:
+
+- ERA5 here is a 1991–2020 climatology. A run from another period differs from
+  it by the climate change between them too: a CESM2-LE run from 1900 is cooler
+  than ERA5 for that reason alone.
+- Over a short run (the examples are a month), the time mean still holds
+  weather. The ±1σ band is the spread of a single month's mean, so it gives a
+  sense of how far one month can stray; a multi-year mean should sit much
+  closer to ERA5 than that.
+- Fields on a model's own levels (CAMulator's, CESM2-LE's and ACE2's u, v, t
+  and q) have no ERA5 counterpart. The sub-tab shows the models' own global
+  means, zonal means and time-mean maps for them, without the comparison.
+
+The sub-tab works for weather forecasts too, but over 10 days it measures
+little more than the forecast's drift from the season's mean state.
+
+## The ERA5 climatology
+
+Both ACC and the Climate vs ERA5 sub-tab use one climatology, built from ERA5's monthly
+means in NCAR's Research Data Archive
+([ds633.1](https://rda.ucar.edu/datasets/d633001/)) by
+`scripts/buildEra5Climatology.py`. It averages 1991–2020 onto a 1° grid and, for
+each calendar month, holds the mean, the year-to-year standard deviation, and
+the global and zonal means with their spreads. It covers:
+
+- **Surface**: 2 m temperature, surface and mean sea level pressure, skin
+  temperature, SST, 10 m wind speed, total column water vapour, high, medium
+  and low cloud cover, and outgoing longwave radiation (the negative of ERA5's
+  net top longwave flux).
+- **Pressure levels**: u, v, t, q and z on the 13 WeatherBench2 levels (50 to
+  1000 hPa).
 
 ## Caveats worth stating in a paper
 
