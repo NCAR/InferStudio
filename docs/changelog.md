@@ -13,6 +13,18 @@ for deciding whether to upgrade.
 
 ### Added
 
+- A Climate sub-tab on the Analysis tab. For the selected variable it shows
+  global means through the run, maps of the mean over the whole run, a season,
+  a year or a month, and zonal means (latitude-pressure sections for 3D
+  fields), each with differences from a reference model. It uses xcdat for
+  area weights and regridding, and geocat-comp to put CAMulator's and
+  CESM2-LE's model levels on pressure levels. Results are saved with the
+  suite. The sub-tab also submits the AMWG Diagnostics Framework (ADF) as a
+  Casper batch job, against CESM2-LE's monthly output or observations, and
+  shows its figures and table of global means when the job finishes.
+
+- The Statistics tab is now called Analysis.
+
 - Each converted model file (`*_cf.nc`) records, in its global attributes,
   every change the conversion made to the data (`conversion_steps`) and the
   run that produced it: the model and its version, the framework and its

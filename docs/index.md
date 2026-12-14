@@ -88,6 +88,7 @@ user-guide/running-inference
 user-guide/datasets
 user-guide/visualization
 user-guide/statistics
+user-guide/climate-analysis
 ```
 
 ```{toctree}

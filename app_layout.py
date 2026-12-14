@@ -18,6 +18,7 @@ from visualization.metadata import DatasetMetadata
 from visualization.datasetPlot import DatasetPlot2, SharedPlotControls
 from visualization.forecastStatsPanel import ForecastStatsPanel
 from visualization.wb2StatsPanel import WB2StatsPanel
+from visualization.climatePanel import ClimatePanel
 from visualization.loadSuiteDialog import LoadSuiteDialog
 from visualization.videoExport import VideoExportPanel
 from visualization.plotGrid import (
@@ -281,13 +282,13 @@ pn.theme.Bootstrap.modifiers[_ButtonBase] = {
     "stylesheets": [Inherit, _BUTTON_STYLESHEET]}
 
 
-# Sidebar width shared by the Visualization and Statistics tabs. The busy
+# Sidebar width shared by the Visualization and Analysis tabs. The busy
 # overlay pads its content by the same amount so its spinner lands in the
 # middle of the plot card rather than the middle of the whole tab.
 _SIDEBAR_WIDTH = 250
 
 # Outline and accent edge for each section of the Visualization and
-# Statistics sidebars, as on the Inference tab's settings boxes.
+# Analysis sidebars, as on the Inference tab's settings boxes.
 _SECTION_STYLES = {
     'border': '1px solid #cfd6de',
     'border-top': '4px solid #007bff',
@@ -322,7 +323,7 @@ def _diff_busy_lines(diff_status, diff_pairs):
         if status == "computing" and (other := diff_pairs.get(model))
     ]
 
-_DIFF_BUSY_NOTE = ("A full suite can take a minute. The Statistics and "
+_DIFF_BUSY_NOTE = ("A full suite can take a minute. The Analysis and "
                    "Inference tabs are still available.")
 
 def _busy_html(lines, note="", cancel=False):
@@ -737,10 +738,10 @@ def build_app(data_dir):
     browser = DatasetBrowser(datasets=datasets)
     meta_panel = DatasetMetadata(metadata=dataset_metadata)
 
-    # The Statistics tab gets its own dataset browser widget (a Panel
+    # The Analysis tab gets its own dataset browser widget (a Panel
     # component can't be embedded in two tabs' layouts at once), mirrored
     # two-way with `browser` so dataset selection is genuinely shared
-    # between the Visualization and Statistics tabs rather than two
+    # between the Visualization and Analysis tabs rather than two
     # independent selections.
     stats_browser = DatasetBrowser(datasets=datasets)
 
@@ -862,7 +863,7 @@ def build_app(data_dir):
     # freshly-completed inference runs above.
     def _scan_and_register_suite(path_str, dialog):
         """Shared scan+register logic for a "Load Existing Suite" dialog on
-        either the Visualization or the Statistics tab. Both tabs' dataset
+        either the Visualization or the Analysis tab. Both tabs' dataset
         browsers mirror each other (see _mirror above), so registering the
         new suite against `browser` here is enough for it to also appear,
         selected, on whichever tab's dialog wasn't used."""
@@ -1066,10 +1067,10 @@ def build_app(data_dir):
         grid.refresh_clims_async()
         return grid.card(title=ds)
 
-    # Which Statistics sub-tab is showing, kept across the rebuild on each
+    # Which Analysis sub-tab is showing, kept across the rebuild on each
     # dataset change.
     _stats_tab = {"active": 0}
-    # Stats panels computing right now, for the Statistics tab's spinner.
+    # Stats panels computing right now, for the Analysis tab's spinner.
     # Kept by id rather than per rebuild: a panel replaced by a dataset
     # change finishes its compute in the background, and clears itself.
     _stats_busy = set()
@@ -1078,7 +1079,7 @@ def build_app(data_dir):
     def _sync_tab_spinners(*_):
         """Spinner on each main tab that's computing: Visualization while a
         dataset loads, a difference computes or a video exports;
-        Statistics while a dataset loads or stats compute; Inference while
+        Analysis while a dataset loads or stats compute; Inference while
         a run is going."""
         tabs = _main_tabs.get("tabs")
         if tabs is None:
@@ -1097,9 +1098,12 @@ def build_app(data_dir):
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
         wb2 = WB2StatsPanel(
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
+        climate = ClimatePanel(
+            controls=controls, dataset_key=ds, metadata=dataset_metadata)
         tabs = pn.Tabs(
             ("Basic", basic.panel()),
             ("credit-verify", wb2.panel()),
+            ("Climate", climate.panel()),
             active=_stats_tab["active"],
             sizing_mode="stretch_width",
             stylesheets=[TAB_HEADER_CSS, BUSY_TAB_CSS],
@@ -1111,7 +1115,7 @@ def build_app(data_dir):
             (_stats_busy.add if event.new else _stats_busy.discard)(id(panel))
             _sync_tab_spinners()
 
-        for i, panel in enumerate((basic, wb2)):
+        for i, panel in enumerate((basic, wb2, climate)):
             panel.spinner.param.watch(partial(_on_spin, panel=panel, index=i), "value")
         return tabs
 
@@ -1203,7 +1207,7 @@ def build_app(data_dir):
     # the user could change the variable or pick another pair mid-run.
     # Absolutely positioned over vis_content rather than swapped in for it,
     # so the tab keeps its layout underneath and nothing reflows when the
-    # computation finishes. Lives inside the tab, so Statistics and
+    # computation finishes. Lives inside the tab, so Analysis and
     # Inference stay usable.
     diff_busy_overlay = TabBusyOverlay(
         visible=False,
@@ -1214,7 +1218,7 @@ def build_app(data_dir):
         },
     )
 
-    # The same overlay covers the Statistics tab while a newly selected
+    # The same overlay covers the Analysis tab while a newly selected
     # dataset loads; both tabs rebuild on a selection change.
     stats_busy_overlay = TabBusyOverlay(
         visible=False,
@@ -1295,7 +1299,7 @@ def build_app(data_dir):
 
     tabs = pn.Tabs(
         ("Visualization", vis),
-        ("Statistics", statistics),
+        ("Analysis", statistics),
         ("Inference", inference),
         # stretch_width, not stretch_both - see the comment above. Height
         # comes from the .bk-tabs-content rule below instead.
@@ -1308,7 +1312,7 @@ def build_app(data_dir):
             }
         """],
     )
-    tab_names = ["Visualization", "Statistics", "Inference"]
+    tab_names = ["Visualization", "Analysis", "Inference"]
     tabs.param.watch(lambda e: log_event("tab", tab=tab_names[e.new]), "active")
 
     # A notification belongs to what the user was doing; once they move to

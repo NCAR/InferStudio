@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Compute ahead of time what the Visualization and Statistics tabs
+"""Compute ahead of time what the Visualization and Analysis tabs
 otherwise compute when asked, for one simulation suite:
 
 - every difference between two plottable models, both ways round (A minus
@@ -7,8 +7,10 @@ otherwise compute when asked, for one simulation suite:
   them (modelDiff.compute_model_difference);
 - both kinds of verification statistics against GFS analysis (the basic
   RMSE/CRPS and the WeatherBench2 scores) for every variable and level of
-  every model the Statistics tab can verify, saved where it looks for them
-  (forecastStatsPanel.save_stats).
+  every model the Analysis tab can verify, saved where it looks for them
+  (forecastStatsPanel.save_stats);
+- the Climate sub-tab's climate diagnostics for every variable of every
+  climate model (climateDiagnostics.save_climate).
 
 Each is saved where the tab looks for it, so opening the suite shows it
 straight away. Anything already saved and current is left as it is, so
@@ -19,6 +21,7 @@ Usage (from the app directory, in the InferStudio conda environment):
 
     python scripts/precomputeSuite.py <suite_dir>
     python scripts/precomputeSuite.py <suite_dir> --no-stats
+    python scripts/precomputeSuite.py <suite_dir> --no-climate
 """
 
 import argparse
@@ -44,8 +47,17 @@ from visualization.forecastStatsPanel import (
     basic_scores, compute_model_stats, load_saved_stats, save_stats)
 from visualization.modelDiff import compute_model_difference
 from visualization import wb2StatsPanel
+from visualization import climateDiagnostics
+from inference.inferenceTab import CLIMATE_MODEL_LIST
+from inference.cesm2leRunner import CLIMATE_PHYSICAL_MODEL_LIST
 
-# The Statistics tab's two methods: (name, saved under, version, score, columns).
+# Models whose climate diagnostics are precomputed. The Climate sub-tab
+# offers them for any model, but a weather model's 10-day forecast has
+# little climate to show, and computing them for every weather variable
+# would add a lot to the nightly job for little use.
+CLIMATE_MODELS = set(CLIMATE_MODEL_LIST) | set(CLIMATE_PHYSICAL_MODEL_LIST)
+
+# The Analysis tab's two methods: (name, saved under, version, score, columns).
 STATS_METHODS = [
     ('basic', STATS_DIRNAME, STATS_VERSION, basic_scores, ('rmse', 'crps')),
     ('credit-verify', wb2StatsPanel.WB2StatsPanel.STATS_SUBDIR,
@@ -76,7 +88,7 @@ def compute_diffs(suite_dir):
 
 
 def stats_fields(model_dir):
-    """The (variable, level) pairs the Statistics tab can pick for a model:
+    """The (variable, level) pairs the Analysis tab can pick for a model:
     each pressure level of a leveled variable, and level 0 (as the tab's
     level_value has it) for a surface one."""
     with xr.open_mfdataset(resolve_nc_glob(model_dir), engine='netcdf4',
@@ -124,6 +136,30 @@ def compute_stats(suite_dir):
     return failed
 
 
+def compute_climate(suite_dir):
+    """Climate diagnostics for every variable of every climate model.
+    Returns the number of (model, variable)s that failed."""
+    failed = 0
+    for model in suite_models(suite_dir, CLIMATE_MODELS):
+        model_dir = suite_dir / model
+        with xr.open_mfdataset(resolve_nc_glob(model_dir), engine='netcdf4',
+                               data_vars='all') as ds:
+            variables = sorted(v for v in ds.data_vars if 'time' in ds[v].dims)
+        for var in variables:
+            if climateDiagnostics.load_climate(model_dir, var) is not None:
+                continue
+            started = time.time()
+            try:
+                result = climateDiagnostics.compute_climate(model_dir, var)
+                climateDiagnostics.save_climate(model_dir, var, result)
+            except Exception as e:
+                log(f"{model} {var} (climate): failed: {e}")
+                failed += 1
+                continue
+            log(f"{model} {var} (climate): {time.time() - started:.0f} s")
+    return failed
+
+
 def log(text):
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}", flush=True)
 
@@ -134,6 +170,7 @@ def main(argv=None):
     parser.add_argument('suite_dir', type=Path)
     parser.add_argument('--no-diffs', action='store_true')
     parser.add_argument('--no-stats', action='store_true')
+    parser.add_argument('--no-climate', action='store_true')
     args = parser.parse_args(argv)
 
     suite_dir = args.suite_dir.resolve()
@@ -142,6 +179,8 @@ def main(argv=None):
         failed += compute_diffs(suite_dir)
     if not args.no_stats:
         failed += compute_stats(suite_dir)
+    if not args.no_climate:
+        failed += compute_climate(suite_dir)
     log(f"Done; {failed} failed." if failed else "Done.")
     return 1 if failed else 0
 

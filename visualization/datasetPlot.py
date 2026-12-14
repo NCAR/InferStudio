@@ -603,7 +603,7 @@ class SharedPlotControls(param.Parameterized):
     def _mirror_select(self, src):
         """A second Select kept in step with `src`, both ways.
 
-        A Panel widget can sit in only one layout, so the Statistics tab
+        A Panel widget can sit in only one layout, so the Analysis tab
         gets its own copies of the Variable and Level selectors. Options,
         enabled state and width follow `src`; picking a value in either
         one sets the other. The guard stops `dst` writing back while it is
@@ -637,7 +637,7 @@ class SharedPlotControls(param.Parameterized):
         return dst
 
     def stats_panel(self):
-        """The Variable and Level controls for the Statistics tab's
+        """The Variable and Level controls for the Analysis tab's
         Variable section, mirroring the Visualization tab's (see
         _mirror_select)."""
         def label(text):

@@ -96,11 +96,16 @@ Map panels for the active dataset, driven entirely from the sidebar. When
 several models are loaded, panels are arranged for direct comparison at matched
 variable, level, and lead time.
 
-### Statistics
+### Analysis
 
 Scores against a GFS reference, in two sub-tabs: **Basic** (RMSE and CRPS) and
 **credit-verify** (WeatherBench2-style latitude-weighted RMSE and bias, by
 region). See {doc}`statistics`.
+
+A third sub-tab, **Climate**, holds climate diagnostics: global means, period
+and seasonal means, zonal means and differences between models. It also
+submits the AMWG Diagnostics Framework (ADF) as a batch job. See
+{doc}`climate-analysis`.
 
 ## Notifications
 

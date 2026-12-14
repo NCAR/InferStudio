@@ -7,9 +7,10 @@ one PBS job, built the same way the Inference tab's Run Inference builds it
 (the same runners, GPU count and wall time), into a staging directory. If
 every model succeeds, a second, CPU-only job (post.sh in the same job
 directory) computes every model difference and all the verification
-statistics (scripts/precomputeSuite.py), then makes the staged suite the
-published one. If any model fails, PBS drops that second job: the published
-suite is left as it was and the staged one stays behind to look at:
+statistics and climate diagnostics (scripts/precomputeSuite.py), then makes
+the staged suite the published one. If any model fails, PBS drops that second
+job: the published suite is left as it was and the staged one stays behind to
+look at:
 
     <EXAMPLES_DIR>/WeatherExample               the published suites
     <EXAMPLES_DIR>/ClimateExample
@@ -216,7 +217,7 @@ fi
 
 def write_post_script(job, name, account):
     """The job that follows the models: precompute the staged suite's
-    differences and statistics, then make it the published one, readable
+    differences, statistics and climate diagnostics, then make it the published one, readable
     by everyone. It's published even if some of those failed; the tabs
     compute anything missing when asked."""
     stage = shlex.quote(str(EXAMPLES_DIR / '.staging' / name / name))

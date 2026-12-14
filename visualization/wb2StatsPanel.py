@@ -1,4 +1,4 @@
-"""WeatherBench2-style verification for the Statistics tab's credit-verify
+"""WeatherBench2-style verification for the Analysis tab's credit-verify
 sub-tab: latitude-weighted RMSE and bias against GFS analysis, globally and
 for the standard WB2 latitude bands, using credit-verify's scoring code
 (vendored in third_party/credit_verify).
