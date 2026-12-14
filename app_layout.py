@@ -17,6 +17,7 @@ from visualization.metadata import DatasetMetadata
 from visualization.datasetPlot import DatasetPlot2, SharedPlotControls
 from visualization.forecastStatsPanel import ForecastStatsPanel
 from visualization.wb2StatsPanel import WB2StatsPanel
+from visualization.climateStatsPanel import ClimateStatsPanel, suite_kind
 from visualization.loadSuiteDialog import LoadSuiteDialog
 from visualization.videoExport import VideoExportPanel
 from visualization.plotGrid import PlotGrid, PlotGridState, CLIM_UNSET
@@ -27,7 +28,8 @@ from visualization.earth2StudioPlot import close_dataset_cache
 
 from inference.commandRunner import CommandRunner
 from inference.inferenceTab import InferenceTab
-from tabStyles import TAB_HEADER_CSS, BUSY_TAB_CSS, set_tab_busy
+from tabStyles import (TAB_HEADER_CSS, BUSY_TAB_CSS, DISABLED_TAB_CSS, set_tab_busy,
+                       set_tab_disabled)
 from usage_log import log_event, log_session_start, Debounced
 
 def _resolve_dim(ds, *candidates):
@@ -541,6 +543,14 @@ def build_content(data_dir):
 
     grid_state.param.watch(_reflect_field_clim, "field_clim")
 
+    # The Statistics tab's Climate maps are a grid of their own (see
+    # staticMapGrid), with their own state linked to the sidebar the same
+    # way, so they follow its colormap, Min/Max and boundaries. Not
+    # reflected back into the Min/Max boxes: those show the Visualization
+    # tab's range.
+    climate_map_state = PlotGridState()
+    link_controls(controls, climate_map_state)
+
     def sync_active(event):
         meta_panel.active_key = event.new
 
@@ -822,6 +832,9 @@ def build_content(data_dir):
     # Which Statistics sub-tab is showing, kept across the rebuild on each
     # dataset change.
     _stats_tab = {"active": 0}
+    # The Climate sub-tab's panel, torn down when a dataset change replaces
+    # it, so its maps stop listening to the shared climate_map_state.
+    _climate_panel = {}
     # Stats panels computing right now, for the Statistics tab's spinner.
     # Kept by id rather than per rebuild: a panel replaced by a dataset
     # change finishes its compute in the background, and clears itself.
@@ -843,6 +856,9 @@ def build_content(data_dir):
 
     @pn.depends(shown.param.datasets)
     def stats_reactive(datasets):
+        prev = _climate_panel.pop("panel", None)
+        if prev is not None:
+            prev.teardown()
         if not datasets:
             return pn.pane.Markdown("### Select one or more datasets")
         ds = datasets[0]
@@ -850,13 +866,31 @@ def build_content(data_dir):
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
         wb2 = WB2StatsPanel(
             controls=controls, dataset_key=ds, metadata=dataset_metadata)
+        climate = ClimateStatsPanel(
+            controls=controls, dataset_key=ds, metadata=dataset_metadata,
+            map_state=climate_map_state)
+        _climate_panel["panel"] = climate
+        # A weather suite has no climate runs to compare with ERA5, and a
+        # climate suite's runs can't be verified against GFS analysis, so
+        # each greys out the sub-tabs that don't apply. A suite mixing the
+        # two keeps all three.
+        disabled = {"weather": {2}, "climate": {0, 1}}.get(
+            suite_kind(model_dirs_for(dataset_metadata.get(ds, {})) or [ds]), set())
+        active = _stats_tab["active"]
+        if active in disabled:
+            active = min(set(range(3)) - disabled)
         tabs = pn.Tabs(
             ("Basic", basic.panel()),
             ("credit-verify", wb2.panel()),
-            active=_stats_tab["active"],
+            ("Climate", climate.panel()),
+            active=active,
             sizing_mode="stretch_width",
-            stylesheets=[TAB_HEADER_CSS, BUSY_TAB_CSS],
+            stylesheets=[TAB_HEADER_CSS, BUSY_TAB_CSS, DISABLED_TAB_CSS],
         )
+        for i in disabled:
+            set_tab_disabled(tabs, i, True)
+        # Remembered only when picked, so a suite that forces another tab
+        # doesn't lose the one picked before it.
         tabs.param.watch(lambda e: _stats_tab.update(active=e.new), "active")
 
         def _on_spin(event, panel, index):
@@ -864,7 +898,7 @@ def build_content(data_dir):
             (_stats_busy.add if event.new else _stats_busy.discard)(id(panel))
             _sync_tab_spinners()
 
-        for i, panel in enumerate((basic, wb2)):
+        for i, panel in enumerate((basic, wb2, climate)):
             panel.spinner.param.watch(partial(_on_spin, panel=panel, index=i), "value")
         return tabs
 

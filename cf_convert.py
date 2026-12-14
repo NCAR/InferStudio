@@ -86,6 +86,12 @@ _CF_SURFACE_ATTRS = {
     "t2m": {"standard_name": "air_temperature", "long_name": "2 metre temperature", "units": "K"},
     "sp": {"standard_name": "surface_air_pressure", "long_name": "Surface pressure", "units": "Pa"},
     "msl": {"standard_name": "air_pressure_at_mean_sea_level", "long_name": "Mean sea level pressure", "units": "Pa"},
+    "tcwv": {"standard_name": "atmosphere_mass_content_of_water_vapor", "long_name": "Total column water vapour", "units": "kg m**-2"},
+    # A depth of water, in m, as ECMWF writes it; CF's precipitation_amount
+    # is in kg m-2, so no standard_name.
+    "tp06": {"long_name": "6-hour total precipitation", "units": "m"},
+    "u10m": {"standard_name": "eastward_wind", "long_name": "10 metre U wind component", "units": "m s**-1"},
+    "v10m": {"standard_name": "northward_wind", "long_name": "10 metre V wind component", "units": "m s**-1"},
 }
 
 
@@ -150,7 +156,8 @@ _MODEL_LEVEL_CF_ATTRS = {
     # Level 1 is the model top, so increasing level is downward.
     "positive": "down",
     "comment": "Model's own vertical level, numbered from 1 at the model top. "
-               "CAMulator's are CAM6's 32 hybrid sigma-pressure levels.",
+               "CAMulator's are CAM6's 32 hybrid sigma-pressure levels; "
+               "ACE2-ERA5's are 8 layers between hybrid sigma-pressure interfaces.",
 }
 
 _TIME_CF_ATTRS = {

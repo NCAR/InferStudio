@@ -22,7 +22,9 @@ LAT_NAMES = ("lat", "latitude")
 LON_NAMES = ("lon", "longitude")
 TIME_NAMES = ("time",)
 
-_LEVEL_VAR_RE = re.compile(r"^([a-zA-Z]+?)(\d+)$")
+# A pressure level never starts with 0, so a 6-hour accumulation like tp06
+# or e06 stays a single-level field.
+_LEVEL_VAR_RE = re.compile(r"^([a-zA-Z]+?)([1-9]\d*)$")
 
 # A model's own levels, named for a 0-based index from the model top with a
 # "k" suffix: CAMulator's u0k ... u31k.

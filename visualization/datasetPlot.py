@@ -22,7 +22,8 @@ pn.extension(raw_css=[Path("static/styles.css").read_text()])
 # cf_convert writes it (WXFormer's is gathered into it by
 # cf_convert.wxformer_to_cf).
 EARTH2STUDIO_FORMAT_MODELS = {"AIFS", "Aurora", "Pangu", "FourCastNet3", "CAMulator",
-                              "DLESyMv0_ISCCP_ERA5", "GFS", "CESM2-LE", "WXFormerGen2"}
+                              "DLESyMv0_ISCCP_ERA5", "ACE2ERA5", "CBottleVideo", "GFS",
+                              "CESM2-LE", "WXFormerGen2"}
 
 
 def _schedule(fn):

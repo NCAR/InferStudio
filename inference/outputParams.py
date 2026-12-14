@@ -7,11 +7,21 @@ from tooltips import below_tooltip
 
 SAVED_TIP = "Selected variables are saved to disk"
 
+# A selected variable that some selected models don't output: orange.
+PARTIAL_CSS = """
+.bk-btn-warning, .bk-btn-warning:hover, .bk-btn-warning.bk-active {
+  background-color: #e67e22; border-color: #e67e22; color: #ffffff;
+}
+.bk-btn-warning:hover { filter: brightness(0.92); }
+"""
+
 
 class VariablePicker(param.Parameterized):
-    """Multi-select button group of output variables, where a variable some
-    selected model doesn't write can be disabled. A disabled variable drops
-    out of `value` but stays wanted, so it's back once it's enabled again.
+    """Multi-select button group of output variables. A variable only some
+    of the selected models write can still be chosen: its button turns
+    orange when selected, and its tooltip names the models that don't write
+    it. A variable none of them write is disabled; it drops out of `value`
+    but stays wanted, so it's back once a model that writes it is selected.
 
     options: a list of variable names, or a dict of button label -> name."""
 
@@ -23,12 +33,13 @@ class VariablePicker(param.Parameterized):
                         else {name: name for name in options})
         self._labels_by_name = {name: label for label, name in self._labels.items()}
         self._wanted = set(value)
-        self._unavailable = {}      # name -> why
+        self._unavailable = {}      # name -> why: no selected model writes it
+        self._partial = {}          # name -> why: some selected models don't
         self._tips = {}             # name -> the tooltip its button shows
         self._buttons = {}
         for label, name in self._labels.items():
             button = pn.widgets.Button(name=label, button_type='primary',
-                                       margin=(0, 5, 5, 0))
+                                       margin=(0, 5, 5, 0), stylesheets=[PARTIAL_CSS])
             button.on_click(lambda e, n=name: self._toggle(n))
             self._buttons[name] = button
         self._refresh()
@@ -37,21 +48,35 @@ class VariablePicker(param.Parameterized):
     def names(self):
         return list(self._buttons)
 
-    def set_unavailable(self, unavailable):
-        """Disable the variables in unavailable, a dict of name -> the
-        selected models that don't write it, and enable the rest."""
-        self._unavailable = {
-            name: self._disabled_tip(self._labels_by_name[name], models)
-            for name, models in unavailable.items()}
+    def set_unavailable(self, unavailable, n_models=None):
+        """Mark the variables in unavailable, a dict of name -> the selected
+        models that don't write it. Those that none of the n_models selected
+        models write are disabled; the rest stay selectable, with a warning."""
+        self._unavailable, self._partial = {}, {}
+        for name, models in unavailable.items():
+            label = self._labels_by_name[name]
+            if n_models is not None and len(models) < n_models:
+                self._partial[name] = self._partial_tip(label, models)
+            else:
+                self._unavailable[name] = self._disabled_tip(label, models)
         self._refresh()
 
     @staticmethod
-    def _disabled_tip(label, models):
+    def _who(models):
         who = (models[0] if len(models) == 1
                else f"{', '.join(models[:-1])} and {models[-1]}")
-        verb = "doesn't" if len(models) == 1 else "don't"
-        return (f"Disabled: {who} {verb} output {label}. A variable can only be "
-                "saved when every selected model outputs it.")
+        return who, ("doesn't" if len(models) == 1 else "don't")
+
+    @classmethod
+    def _disabled_tip(cls, label, models):
+        who, verb = cls._who(models)
+        return f"Disabled: {who} {verb} output {label}."
+
+    @classmethod
+    def _partial_tip(cls, label, models):
+        who, _ = cls._who(models)
+        return (f"Not output by {who}. {label} is saved for the other selected "
+                f"models only, and isn't available for intercomparison with {who}.")
 
     def _toggle(self, name):
         self._wanted ^= {name}
@@ -60,12 +85,15 @@ class VariablePicker(param.Parameterized):
     def _refresh(self):
         for name, button in self._buttons.items():
             why = self._unavailable.get(name)
+            partial = self._partial.get(name)
+            selected = name in self._wanted and why is None
+            tip = why or partial or SAVED_TIP
             button.disabled = why is not None
-            if self._tips.get(name) != (why or SAVED_TIP):
-                self._tips[name] = why or SAVED_TIP
-                button.description = below_tooltip(self._tips[name])
-            button.button_style = ('solid' if name in self._wanted and why is None
-                                   else 'outline')
+            if self._tips.get(name) != tip:
+                self._tips[name] = tip
+                button.description = below_tooltip(tip)
+            button.button_type = 'warning' if selected and partial else 'primary'
+            button.button_style = 'solid' if selected else 'outline'
         self.value = [n for n in self._buttons
                       if n in self._wanted and n not in self._unavailable]
 

@@ -8,7 +8,10 @@ otherwise compute when asked, for one simulation suite:
 - both kinds of verification statistics against GFS analysis (the basic
   RMSE/CRPS and the WeatherBench2 scores) for every variable and level of
   every model the Statistics tab can verify, saved where it looks for them
-  (forecastStatsPanel.save_stats).
+  (forecastStatsPanel.save_stats);
+- the Climate sub-tab's statistics (climateStatsPanel) for each climate
+  model's fields that ERA5's climatology has. Its other fields (a model's
+  own levels) are quick to compute in the tab when picked.
 
 Each is saved where the tab looks for it, so opening the suite shows it
 straight away. Anything already saved and current is left as it is, so
@@ -43,7 +46,8 @@ from visualization.forecastStatsPanel import (
     EARTH2STUDIO_FORMAT_MODELS as VERIFIABLE_MODELS, STATS_DIRNAME, STATS_VERSION,
     basic_scores, compute_model_stats, load_saved_stats, save_stats)
 from visualization.modelDiff import compute_model_difference
-from visualization import wb2StatsPanel
+from visualization import era5Climatology, wb2StatsPanel
+from visualization import climateStatsPanel
 
 # The Statistics tab's two methods: (name, saved under, version, score, columns).
 STATS_METHODS = [
@@ -124,6 +128,36 @@ def compute_stats(suite_dir):
     return failed
 
 
+CLIMATE_MODELS = climateStatsPanel.CLIMATE_MODELS
+
+
+def compute_climate_stats(suite_dir):
+    """The Climate sub-tab's statistics for every field of every climate
+    model that ERA5's climatology has. Returns the number that failed."""
+    if not era5Climatology.available():
+        log("No ERA5 climatology; skipping the climate statistics.")
+        return 0
+    failed = 0
+    for model in suite_models(suite_dir, CLIMATE_MODELS):
+        model_dir = suite_dir / model
+        for var, level in stats_fields(model_dir):
+            if not era5Climatology.has_reference(var, level or None):
+                continue
+            if climateStatsPanel.load_saved(model_dir, var, level) is not None:
+                continue
+            label = f"{model} {var}" + (f" {level} hPa" if level else "")
+            started = time.time()
+            try:
+                ds = climateStatsPanel.compute_climate_stats(model_dir, var, level)
+                climateStatsPanel.save(model_dir, var, level, ds)
+            except Exception as e:
+                log(f"{label} (climate): failed: {e}")
+                failed += 1
+                continue
+            log(f"{label} (climate): {time.time() - started:.0f} s")
+    return failed
+
+
 def log(text):
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}", flush=True)
 
@@ -142,6 +176,7 @@ def main(argv=None):
         failed += compute_diffs(suite_dir)
     if not args.no_stats:
         failed += compute_stats(suite_dir)
+        failed += compute_climate_stats(suite_dir)
     log(f"Done; {failed} failed." if failed else "Done.")
     return 1 if failed else 0
 

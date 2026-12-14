@@ -17,6 +17,8 @@ MODEL_ENV_MAP = {
     'AIFS':         f"/glade/work/pearse/E2S/envs/aifs/bin/python",
     'CAMulator':    f"/glade/work/pearse/E2S/envs/camulator/bin/python",
     'DLESyMv0_ISCCP_ERA5': f"/glade/work/pearse/E2S/envs/dlesym/bin/python",
+    'ACE2ERA5':     f"/glade/work/pearse/E2S/envs/ace2era5/bin/python",
+    'CBottleVideo': f"/glade/work/pearse/E2S/envs/cbottle/bin/python",
     'Aurora':       f"/glade/work/pearse/E2S/envs/aurora/bin/python",
     'FourCastNet3': f"/glade/work/pearse/E2S/envs/fcn3/bin/python",
     'GraphCast':    f"/glade/work/pearse/E2S/envs/graphcast/bin/python",
@@ -70,6 +72,8 @@ MODEL_MAP = {
     # The lat/lon wrapper takes ERA5 on its 0.25 degree grid and regrids
     # to and from the model's HEALPix grid itself.
     'DLESyMv0_ISCCP_ERA5': 'earth2studio.models.px.DLESyMv0_ISCCP_ERA5LatLon',
+    'ACE2ERA5':     'earth2studio.models.px.ACE2ERA5',
+    'CBottleVideo': 'earth2studio.models.px.CBottleVideo',
     'Aurora':       'earth2studio.models.px.Aurora',
     'FourCastNet3': 'earth2studio.models.px.FCN3',      # was FourCastNetv2Small — wrong model entirely
     'GraphCast':    'earth2studio.models.px.GraphCastSmall',
@@ -90,6 +94,11 @@ RUN_CHANGES = {
     'DLESyMv0_ISCCP_ERA5': ("Run through earth2studio's lat/lon wrapper, which regrids "
                             "from and to the model's HEALPix grid; output is on a 1 degree "
                             "grid."),
+    'ACE2ERA5': ("Initial conditions and forcing read from InferStudio's shared copy "
+                 "of ACE2-ERA5's files where it has them (inference/ace2Data.py)."),
+    'CBottleVideo': ("Not conditioned on an initial state (an all-NaN input), so each run "
+                     "is generated from its dates and the AMIP SST alone; output is on "
+                     "a 1 degree grid."),
 }
 
 # Initial-condition source per model. GFS lacks fields some models need
@@ -111,12 +120,25 @@ MODEL_DATA_SOURCE = {
     'DLESyMv0_ISCCP_ERA5': [
         (datetime.min,         'ARCO'),
     ],
+    # ACE2 runs on its own 8 layers; it starts from the states shipped
+    # with its weights.
+    'ACE2ERA5': [
+        (datetime.min,         'SharedACE2ERA5Data'),
+    ],
+    # cBottle can be conditioned on a first frame, but ERA5 lacks 6 of its
+    # 45 variables (cloud water and ice, rlut, rsut, rsds, precipitation),
+    # so it runs unconditioned.
+    'CBottleVideo': [
+        (datetime.min,         'CBottleUnconditioned'),
+    ],
 }
 
 # Sources that live in this directory rather than in earth2studio.data,
 # by class name -> module.
 LOCAL_DATA_SOURCES = {
     'CAMulatorInitialConditions': 'camulatorInit',
+    'SharedACE2ERA5Data': 'ace2Data',
+    'CBottleUnconditioned': 'cbottleInit',
 }
 
 # The start times CAMulatorInitialConditions has a state for: 00Z on
@@ -141,6 +163,17 @@ CESM2LE_END = datetime(2015, 1, 1)
 DLESYM_FIRST_START = datetime(1940, 1, 3)
 DLESYM_LAST_START = datetime(2022, 12, 1)
 
+# ACE2-ERA5's shipped initial states are 00Z on the 1st of each month of
+# these years. Its forcing (one file a year, 1940-2022) is read at each
+# step's input and output times, so a run can end at 18Z on 31 December 2022.
+ACE2ERA5_START_YEARS = (1940, 1950, 1979, 2001, 2020)
+ACE2ERA5_END = datetime(2022, 12, 31, 18)
+
+# cBottle's AMIP SST is monthly, mid-January 1940 to mid-December 2022, and
+# goes NaN outside that. Each pass generates 66 hours, so a run that ends on
+# 10 December 2022 never asks for SST past the last month.
+CBOTTLE_END = datetime(2022, 12, 10)
+
 
 def climate_start_times(model):
     """The start times (00Z on the 1st of a month) the Climate tab offers
@@ -151,6 +184,12 @@ def climate_start_times(model):
         return frozenset(datetime(y, m, 1)
                          for y in range(CESM2LE_FIRST_START.year, CESM2LE_END.year)
                          for m in range(1, 13))
+    if model == 'ACE2ERA5':
+        return frozenset(datetime(y, m, 1) for y in ACE2ERA5_START_YEARS
+                         for m in range(1, 13))
+    if model == 'CBottleVideo':
+        return frozenset(datetime(y, m, 1) for y in range(1940, 2023)
+                         for m in range(1, 13) if datetime(y, m, 1) < CBOTTLE_END)
     return frozenset(
         datetime(y, m, 1)
         for y in range(DLESYM_FIRST_START.year, DLESYM_LAST_START.year + 1)
@@ -164,13 +203,20 @@ def run_end_limit(model, forcing_mode=None):
         return CAMULATOR_TRANSIENT_END
     if model == 'CESM2-LE':
         return CESM2LE_END
+    if model == 'ACE2ERA5':
+        return ACE2ERA5_END
+    if model == 'CBottleVideo':
+        return CBOTTLE_END
     return None
 
 
 # Models whose output is on a 0.25 degree grid interpolated from a native
 # HEALPix grid of about 1 degree. They're saved every 4th point, on a
 # 1 degree grid, which keeps all they resolve at 1/16th the size.
-ONE_DEGREE_OUTPUT = {'DLESyMv0_ISCCP_ERA5'}
+ONE_DEGREE_OUTPUT = {'DLESyMv0_ISCCP_ERA5', 'CBottleVideo'}
+
+# Pressure levels cBottle has u, v, t and z on.
+CBOTTLE_LEVELS = (10, 50, 200, 300, 500, 700, 850, 1000)
 
 # Everything a climate model can write. A variable the Climate tab offers
 # that its model doesn't have is left out, with a warning.
@@ -182,6 +228,17 @@ MODEL_OUTPUT_VARS = {
            'msshf', 'mslhf', 'mtuwswrf', 'mtuwlwrf']),
     'DLESyMv0_ISCCP_ERA5': frozenset(
         ['z500', 'z1000', 'z250', 't2m', 'tcwv', 't850', 'ws10m', 'rlut', 'sst']),
+    # ACE2's z500 is h500, a geopotential height in m, and its t850 would
+    # collide with t on its layers in the CF file, so neither is offered.
+    # Its tp is a precipitation rate, not an accumulation.
+    'ACE2ERA5': frozenset(
+        [f'{v}{k}k' for v in ('u', 'v', 't', 'qtot') for k in range(8)]
+        + ['sp', 't2m', 'q2m', 'u10m', 'v10m', 'skt', 'mtuwlwrf', 'msuwlwrf',
+           'msdwswrf', 'msdwlwrf', 'msuwswrf', 'mtuwswrf', 'msshf', 'mslhf']),
+    'CBottleVideo': frozenset(
+        [f'{v}{p}' for v in ('u', 'v', 't', 'z') for p in CBOTTLE_LEVELS]
+        + ['tcwv', 'tclw', 'tciw', 't2m', 'u10m', 'v10m', 'rlut', 'rsut', 'msl',
+           'rsds', 'sst', 'sic']),
 }
 
 # ECMWF publishes IFS open data on three mirrors that throttle independently
@@ -212,6 +269,9 @@ MODEL_VAR_MAP = {
         'T500': ['t500'],
         'Z500': ['z500'],
         'Q500': ['q500'],
+        # AIFS has total column water (tcw, vapour plus condensate), not tcwv.
+        'TCWV': [],
+        'ws10m': ['u10m', 'v10m'],
     },
     'Aurora': {
         'U':    ['u50','u100','u150','u200','u250','u300','u400','u500','u600','u700','u850','u925','u1000'],
@@ -225,6 +285,8 @@ MODEL_VAR_MAP = {
         'T500': ['t500'],
         'Z500': ['z500'],
         'Q500': ['q500'],
+        'TCWV': [], 'tp06': [],
+        'ws10m': ['u10m', 'v10m'],
     },
     'Pangu': {
         'U':    ['u1000','u925','u850','u700','u600','u500','u400','u300','u250','u200','u150','u100','u50'],
@@ -238,6 +300,8 @@ MODEL_VAR_MAP = {
         'T500': ['t500'],
         'Z500': ['z500'],
         'Q500': ['q500'],
+        'TCWV': [], 'tp06': [],
+        'ws10m': ['u10m', 'v10m'],
     },
     'FourCastNet3': {
         'U':    ['u50','u100','u150','u200','u250','u300','u400','u500','u600','u700','u850','u925','u1000'],
@@ -251,6 +315,8 @@ MODEL_VAR_MAP = {
         'T500': ['t500'],
         'Z500': ['z500'],
         'Q500': ['q500'],
+        'tp06': [],
+        'ws10m': ['u10m', 'v10m'],
     },
     # CAMulator's output stays on CAM's 32 hybrid levels, u0k (model top)
     # to u31k (lowest). Q is its total water, vapour plus cloud
@@ -266,6 +332,30 @@ MODEL_VAR_MAP = {
     # DLESyM has no 3D fields or surface pressure; its OLR is rlut.
     'DLESyMv0_ISCCP_ERA5': {
         'U': [], 'V': [], 'T': [], 'Q': [], 'SP': [],
+        'mtuwlwrf': ['rlut'],
+    },
+    # ACE2 is on 8 layers, u0k (top) to u7k (lowest); Q is total water.
+    # It has no 10 m wind speed, so 10m Wind gives its components.
+    'ACE2ERA5': {
+        'U':    [f'u{k}k' for k in range(8)],
+        'V':    [f'v{k}k' for k in range(8)],
+        'T':    [f't{k}k' for k in range(8)],
+        'Q':    [f'qtot{k}k' for k in range(8)],
+        'SP':   ['sp'],
+        't2m':  ['t2m'],
+        'ws10m': ['u10m', 'v10m'],
+        'z500': [], 't850': [],
+    },
+    # cBottle has u, v, t and z on 8 pressure levels, no humidity on
+    # levels, and msl rather than sp; its OLR is rlut.
+    'CBottleVideo': {
+        'U':    [f'u{p}' for p in CBOTTLE_LEVELS],
+        'V':    [f'v{p}' for p in CBOTTLE_LEVELS],
+        'T':    [f't{p}' for p in CBOTTLE_LEVELS],
+        'Q':    [],
+        'SP':   ['msl'],
+        't2m':  ['t2m'],
+        'ws10m': ['u10m', 'v10m'],
         'mtuwlwrf': ['rlut'],
     },
     # CESM2-LE is CAM6 on the same 32 levels and grid as CAMulator, so it
@@ -294,7 +384,15 @@ MODEL_VAR_MAP = {
         'T500': ['t500'],
         'Z500': ['z500'],
         'Q500': ['q500'],
+        # GFS's tp is a 3-hour accumulation, not comparable with AIFS's tp06.
+        'tp06': [],
+        'ws10m': ['u10m', 'v10m'],
     },
+    # WXFormer isn't run through Earth2Studio: only model_writes reads
+    # these. Both pipelines save every field they have (z on pressure
+    # levels and msl among them), whatever is selected.
+    'WXFormer':     {'TCWV': [], 'tp06': [], 'ws10m': []},
+    'WXFormerGen2': {'TCWV': [], 'tp06': [], 'ws10m': []},
     # GraphCast, SFNO — add their maps as you test them.
     # Fallback for unmapped models: pass vars through lowercased.
 }
@@ -344,6 +442,26 @@ class Earth2StudioRunner(ModelRunner):
                 return ("Error: DLESyM starts at 00Z on the 1st of a month, from "
                         f"{min(climate_start_times(config['model'])):%Y-%m} to "
                         f"{DLESYM_LAST_START:%Y-%m}; got {start:%Y-%m-%d %H}Z.")
+        elif config["model"] in ('ACE2ERA5', 'CBottleVideo'):
+            model = config["model"]
+            start, end = config["start_time"], config["end_time"]
+            if isinstance(start, str):
+                start = datetime.fromisoformat(start)
+            if isinstance(end, str):
+                end = datetime.fromisoformat(end)
+            if start not in climate_start_times(model):
+                if model == 'ACE2ERA5':
+                    return ("Error: ACE2-ERA5 starts at 00Z on the 1st of a month in "
+                            f"{', '.join(map(str, ACE2ERA5_START_YEARS))}, from the "
+                            f"states shipped with it; got {start:%Y-%m-%d %H}Z.")
+                return ("Error: cBottle starts at 00Z on the 1st of a month, 1940 to "
+                        f"{CBOTTLE_END:%Y-%m}; got {start:%Y-%m-%d %H}Z.")
+            limit = run_end_limit(model)
+            if end > limit:
+                what = ("ACE2-ERA5's forcing ends" if model == 'ACE2ERA5' else
+                        "cBottle's SST ends in December 2022, so a run must end by")
+                return (f"Error: {what} {limit:%Y-%m-%d %H}Z; this run ends "
+                        f"{end:%Y-%m-%d %H}Z. Shorten it.")
         if config["model"] in MODEL_OUTPUT_VARS:
             model = config["model"]
             chosen = self._translateVars(config["ua_vars"] + config["surface_vars"], model)
@@ -480,6 +598,9 @@ class SharedCAMulatorForcing(CAMulatorForcing):
             model_kwargs = (
                 "forcing_data_source=SharedCAMulatorForcing("
                 f"mode={config.get('forcing_mode', 'cyclic')!r}, verbose=False)")
+        elif model_name == 'ACE2ERA5':
+            forcing_import = ""     # SharedACE2ERA5Data is the data source too
+            model_kwargs = 'forcing_data_source=SharedACE2ERA5Data(mode="forcing", verbose=False)'
         else:
             forcing_import = model_kwargs = ""
         script_path = os.path.join(config["output_dir"], f"{file_stem}_run.py")
@@ -488,6 +609,10 @@ class SharedCAMulatorForcing(CAMulatorForcing):
         if model_name in ONE_DEGREE_OUTPUT:
             output_coords = (f'OrderedDict(variable=np.array({all_vars!r}), '
                              'lat=np.linspace(90, -90, 181), lon=np.arange(360.0))')
+        elif model_name == 'ACE2ERA5':
+            # ACE2's lead times are in ns, which NetCDF4Backend can't write.
+            output_coords = (f'OrderedDict(variable=np.array({all_vars!r}), '
+                             f'lead_time=np.arange({n_steps} + 1) * np.timedelta64({hours}, "h"))')
 
         if model_name == 'DLESyMv0_ISCCP_ERA5':
             run_block = self._dlesym_run_block(start, n_steps, hours, output_coords)

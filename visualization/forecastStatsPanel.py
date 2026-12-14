@@ -72,6 +72,14 @@ UNVERIFIABLE_REASONS = {
         "DLESyM is a climate model, run here for months to years from the 1st "
         "of a month; verification against GFS isn't wired up for it."
     ),
+    "ACE2ERA5": (
+        "ACE2-ERA5 is a climate model that starts only in 1940, 1950, 1979, "
+        "2001 or 2020, before GFS's archive (2021 on)."
+    ),
+    "CBottleVideo": (
+        "cBottle is run here unconditioned, generated from the dates and SST "
+        "alone, so its runs don't follow the observed weather."
+    ),
     "CESM2-LE": (
         "CESM2-LE is a free-running climate simulation from 1850, so it "
         "doesn't follow the observed weather, and it ends in 2014, before "
@@ -229,9 +237,10 @@ def on_truth_grid(model_da, truth_da):
     return model_da
 
 
-def basic_scores(model_da, truth_da):
+def basic_scores(model_da, truth_da, **context):
     """{"rmse", "crps"} between two 2D fields: plain grid-point means, with
-    no latitude weighting. CRPS is the MAE - see module docstring point 3."""
+    no latitude weighting. CRPS is the MAE - see module docstring point 3.
+    `context` (see compute_model_stats) isn't needed here."""
     model_da = on_truth_grid(model_da, truth_da)
     diff = np.asarray(model_da.values) - np.asarray(truth_da.values)
     return {"rmse": float(np.sqrt(np.nanmean(diff ** 2))),
@@ -241,8 +250,11 @@ def basic_scores(model_da, truth_da):
 def compute_model_stats(model_dir, base_or_var, level, reuse=None,
                         score=basic_scores, columns=("rmse", "crps")) -> pd.DataFrame:
     """Score one model's output at every lead time against GFS analysis at
-    the corresponding valid time. `score(model_field, truth_field)` returns
-    a dict with `columns` as its keys; by default RMSE and CRPS(=MAE).
+    the corresponding valid time. `score(model_field, truth_field, **context)`
+    returns a dict with `columns` as its keys; by default RMSE and
+    CRPS(=MAE). `context` gives what a score needs beyond the two fields:
+    valid_time, var_name and level (hPa, or None for a field with no
+    pressure level), for looking up a climatology.
 
     `reuse` is an earlier result for the same model and variable; lead
     times that succeeded there (columns[0] is set) are copied rather than
@@ -262,6 +274,8 @@ def compute_model_stats(model_dir, base_or_var, level, reuse=None,
         var_name = resolve_var_name(level_vars, surface_vars, base_or_var, level)
         field = ds[var_name]
         gfs_name = _gfs_name(var_name, field, level)
+        context = {"var_name": var_name,
+                   "level": level if vertical_dim(field) == PRES_NAME else None}
         if vertical_dim(field) == PRES_NAME:
             levels = field[PRES_NAME].values
             if level not in levels:
@@ -335,7 +349,8 @@ def compute_model_stats(model_dir, base_or_var, level, reuse=None,
 
             try:
                 truth_field = _load_gfs_truth(valid_time, gfs_name)
-                scores = score(model_field, truth_field)
+                scores = score(model_field, truth_field,
+                               valid_time=valid_time, **context)
                 error_msg = None
             except Exception as e:
                 scores = {c: np.nan for c in columns}
@@ -475,6 +490,9 @@ class ForecastStatsPanel(param.Parameterized):
         for m in self.skipped_models:
             lines.append(UNVERIFIABLE_REASONS.get(
                 m, f"Verification isn't supported for {m} yet."))
+        if any(m in UNVERIFIABLE_REASONS for m in self.skipped_models):
+            lines.append("The Climate sub-tab compares climate runs with ERA5's "
+                         "climatology instead.")
         return "*" + " ".join(lines) + "*"
 
     def _incomplete_models(self):

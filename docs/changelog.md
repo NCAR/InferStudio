@@ -13,6 +13,25 @@ for deciding whether to upgrade.
 
 ### Added
 
+- The **Weather** sub-tab of the Inference tab can save MSL, Z500, TCWV, 6-hour
+  precipitation (AIFS only) and the 10 m wind components. A model that doesn't
+  have a variable greys its button out, or turns it orange when only some of
+  the selected models have it. Accumulations such as `tp06` are no longer
+  read as a variable on pressure level 6.
+
+- A **Climate** sub-tab on the Statistics tab compares each model's run with
+  ERA5's 1991-2020 climatology: its global mean through the run against ERA5's
+  seasonal cycle and year-to-year spread, its zonal mean, a map of its
+  time-mean bias, and the bias, RMSE and pattern correlation of its time mean.
+  The nightly ClimateExample has them computed.
+
+- The credit-verify sub-tab adds anomaly correlation (ACC), with anomalies
+  taken from the same ERA5 climatology. Its saved stats from before are
+  recomputed.
+
+- `scripts/buildEra5Climatology.py` builds that climatology (monthly means,
+  1 degree, from NCAR RDA's ERA5 monthly means).
+
 - Each converted model file (`*_cf.nc`) records, in its global attributes,
   every change the conversion made to the data (`conversion_steps`) and the
   run that produced it: the model and its version, the framework and its
@@ -38,6 +57,15 @@ for deciding whether to upgrade.
   1–4 per row by hand. The ▲/▼ arrows beside each simulation set its order in
   the video, and a preview shows the frame — with any empty space in grey —
   before exporting.
+
+- A variable only some of the selected models output can be selected again:
+  its button turns orange, with a tooltip naming the models that don't output
+  it (and so can't be compared on it). Only a variable no selected model
+  outputs is disabled.
+
+- ACE2-ERA5 and cBottle Video on the Climate tab. ACE2 starts from the ERA5
+  states shipped with it (any month of 1940, 1950, 1979, 2001 or 2020); cBottle
+  runs unconditioned from any month of 1940-2022.
 
 - DLESyM v0 (ISCCP-ERA5) on the Climate tab, beside CAMulator. The start date
   is now a year and month that every selected model can start from; Z500,

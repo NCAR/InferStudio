@@ -31,7 +31,9 @@ environment per model, each pinned independently.
 ├── sfno/         bin/python
 ├── fcn3/         bin/python
 ├── camulator/    bin/python
-└── dlesym/       bin/python
+├── dlesym/       bin/python
+├── ace2era5/     bin/python
+└── cbottle/      bin/python
 ```
 
 The application's `MODEL_ENV_MAP` maps each model name to the corresponding
@@ -128,6 +130,29 @@ uv pip install -c <(echo torch==2.10.0) setuptools wheel ninja packaging \
     "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@159298b00fc30e17272a1e4f57665316a7d03739" \
     "nvidia-physicsnemo @ git+https://github.com/NVIDIA/physicsnemo.git@426f7552da4b4fa675e404e8a4f437e27681b668" \
     "omegaconf>=2.3.0" "hydra-core>=1.3.2"
+```
+
+### ACE2-ERA5 and cBottle
+
+Built like DLESyM, Earth2Studio at `159298b`. ACE2 uses PyTorch 2.7.1
+(cu126); cBottle needs 2.10.0 (cu126), since the pinned `earth2grid` requires
+it (left to resolve it, uv installs PyPI's cu128 build, which the driver can't
+run). ACE2 adds `fme @ git+https://github.com/ai2cm/ace.git@e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d`,
+`pandas>=2.3.2` and `scipy>=1.15.2`. cBottle installs `earth2grid` first,
+without build isolation, as above, then
+`cbottle @ git+https://github.com/NVlabs/cBottle.git@f0f519987589cc0b368ab892a1adfb2fb30a5587`
+and `warp-lang==1.12.1`: the newest warp breaks the `physicsnemo` that
+cbottle pulls in (`module 'warp' has no attribute 'context'`).
+
+`earth2grid` only compiles its CUDA HEALPix padding (`healpixpad_cuda`) if
+`nvcc` is on the path; without it, it installs anyway, with no warning.
+cBottle then fails on the GPU with `AttributeError: 'NoneType' object has no
+attribute 'forward'` (DLESyM doesn't, because physicsnemo has a Python fallback).
+Casper's login nodes have `cuda/12.8.0` but not `cuda/12.9.0`, so load the one
+the node has, set `CUDA_HOME` from `which nvcc`, and check afterwards:
+
+```bash
+cbottle/bin/python -c "import healpixpad_cuda"
 ```
 
 ## Validating an environment

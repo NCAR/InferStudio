@@ -35,9 +35,9 @@ from inference.pbsJob import (SYSTEMS, CPU_ONLY_QUEUE, CPU_ONLY_SYSTEM, LogTail,
 MILES_CREDIT_MODEL_LIST = ['WXFormer', 'WXFormerGen2']
 MILES_CREDIT_MODELS = frozenset(MILES_CREDIT_MODEL_LIST)
 EARTH2STUDIO_MODEL_LIST = ['AIFS', 'Aurora', 'Pangu', 'FourCastNet3', 'CAMulator',
-                           'DLESyMv0_ISCCP_ERA5']
+                           'DLESyMv0_ISCCP_ERA5', 'ACE2ERA5', 'CBottleVideo']
 EARTH2STUDIO_MODELS = frozenset(EARTH2STUDIO_MODEL_LIST)
-CLIMATE_MODEL_LIST = ['CAMulator', 'DLESyMv0_ISCCP_ERA5']
+CLIMATE_MODEL_LIST = ['CAMulator', 'DLESyMv0_ISCCP_ERA5', 'ACE2ERA5', 'CBottleVideo']
 WEATHER_MODEL_LIST = [m for m in MILES_CREDIT_MODEL_LIST + EARTH2STUDIO_MODEL_LIST
                       if m not in CLIMATE_MODEL_LIST]
 #EARTH2STUDIO_MODELS = {'AIFS', 'Aurora', 'Pangu', 'FourCastNet3', 'GraphCast', 'SFNO'}
@@ -74,6 +74,8 @@ MODEL_LABELS = {
     'WXFormer': 'WXFormer (gen 1)',
     'WXFormerGen2': 'WXFormer (gen 2)',
     'DLESyMv0_ISCCP_ERA5': 'DLESyM v0',
+    'ACE2ERA5': 'ACE2-ERA5',
+    'CBottleVideo': 'cBottle Video',
 }
 
 # Short, hover-friendly descriptions shown as a tooltip on each model button.
@@ -135,6 +137,25 @@ MODEL_DESCRIPTIONS = {
         "physicsnemo). Starts from ERA5, any month 1940-2022. Has no 3D "
         "fields or surface pressure: saves t2m, 10 m wind speed, OLR (rlut), "
         "Z500, T850, TCWV and SST (updated every 48 hours, held in between)."
+    ),
+    'ACE2ERA5': (
+        "Ai2's ACE2 climate emulator trained on ERA5 (1 degree, 6-hourly), "
+        "run through Earth2Studio (PyTorch + fme). Output is on its 8 model "
+        "layers, 1 at the model top; Q is total water. Starts only from its "
+        "shipped ERA5 states, any month of 1940, 1950, 1979, 2001 or 2020, "
+        "and is forced by ERA5's SST, sea ice and CO2, so a run must end by "
+        "31 December 2022. Has no Z500 (it has geopotential height), T850 "
+        "or clouds; 10 m wind is saved as its u and v components."
+    ),
+    'CBottleVideo': (
+        "NVIDIA's Climate in a Bottle (cBottle) video diffusion model on a "
+        "~1 degree HEALPix grid, run through Earth2Studio (PyTorch + "
+        "cbottle). A generative model: runs here are unconditioned, made "
+        "from the dates and the AMIP SST (1940-2022) alone, so they're one "
+        "plausible climate, not a forecast. Any month 1940-2022; runs must "
+        "end by 10 December 2022. Has U, V, T on 8 pressure levels, msl "
+        "(for SP), t2m, 10 m wind components, OLR (rlut), Z500, T850, TCWV "
+        "and SST; no humidity on levels. Slow: about 2.5 GPU hours per simulated year."
     ),
 }
 
@@ -479,9 +500,12 @@ class ModelTab(param.Parameterized):
         return OutputParams(start_path=start_path)
 
     def _update_variables(self, event=None):
-        """Disable the variables any selected model doesn't write."""
+        """Flag the variables some selected model doesn't write, and
+        disable those none of them write."""
+        models = self.modelPicker.value
         for picker in (self.outputParams.surfaceVars, self.outputParams.UAVars):
-            picker.set_unavailable(unwritten_variables(self.modelPicker.value, picker.names))
+            picker.set_unavailable(unwritten_variables(models, picker.names),
+                                   n_models=len(models))
 
     def _make_time_picker(self):
         return TimePicker()
@@ -1279,17 +1303,38 @@ class ModelTab(param.Parameterized):
         )
 
 
+# 2D variables offered on the Weather tab, button label -> output name,
+# translated per model by earth2StudioRunner's MODEL_VAR_MAP; a model that
+# doesn't have one maps it to nothing, which greys it out or flags it.
+WEATHER_SURFACE_VARS = {
+    'SP': 'SP',
+    't2m': 't2m',
+    'MSL': 'MSL',
+    'Z500': 'Z500',
+    'TCWV': 'TCWV',
+    'Precip (6 h)': 'tp06',
+    '10m Wind': 'ws10m',
+}
+
+
 class WeatherTab(ModelTab):
     MODELS = WEATHER_MODEL_LIST
     PHYSICAL_MODELS = PHYSICAL_MODEL_LIST
     DEFAULT_MODELS = ['AIFS', 'Aurora']
 
+    def _make_output_params(self, start_path):
+        return OutputParams(
+            start_path=start_path,
+            surface_options=WEATHER_SURFACE_VARS,
+            surface_default=['SP', 't2m'],
+        )
+
 
 # Diagnostics offered on the Climate tab, button label -> output name, which
 # earth2StudioRunner's MODEL_VAR_MAP translates for models that call it
 # something else; a model without one leaves it out. Names ending in digits
-# are read as pressure levels by the Visualization tab, which suits Z500 and
-# T850 but not tp06 or e06, so those aren't offered yet.
+# are read as pressure levels by the Visualization tab (z500 -> z at
+# 500 hPa), except for those ending in a leading zero, like tp06 or e06.
 CLIMATE_SURFACE_VARS = {
     'SP': 'SP',
     't2m': 't2m',
@@ -1335,7 +1380,8 @@ class ClimateTab(ModelTab):
 
 class InferenceTab(param.Parameterized):
     """The Inference tab: a Weather sub-tab for the weather models, and a
-    Climate sub-tab for the climate models (CAMulator, DLESyM).
+    Climate sub-tab for the climate models (CAMulator, DLESyM, ACE2,
+    cBottle).
 
     outputDirectory is set whenever either sub-tab finishes a run, so the
     app can load the new suite into the Visualization tab."""
