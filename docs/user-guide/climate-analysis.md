@@ -15,7 +15,8 @@ that has it, and has two parts:
 
 - **Climate diagnostics**, computed in the app with
   [xcdat](https://xcdat.readthedocs.io/) and
-  [geocat-comp](https://geocat-comp.readthedocs.io/).
+  [miles-credit](https://github.com/NCAR/miles-credit)'s vertical
+  interpolation.
 - **ADF report**, the CAM team's
   [AMWG Diagnostics Framework](https://github.com/NCAR/ADF), run as a batch job
   on Casper.
@@ -46,11 +47,21 @@ The plots:
   section for a 3D one, again with differences from the reference model.
 
 **Levels.** CAMulator and CESM2-LE write their 32 hybrid sigma-pressure model
-levels. Each daily mean is put on 17 pressure levels, from 1000 to 10 hPa,
-with geocat-comp's `interp_hybrid_to_pressure`, using that day's mean surface
-pressure. Points below the surface are left blank rather than extrapolated,
-so 1000 hPa has gaps over high ground. A 3D variable therefore needs surface
-pressure (SP) in the run. Output already on pressure levels, from the weather
+levels. Each time step is put on 17 pressure levels, from 1000 to 10 hPa,
+with miles-credit's own routines (`credit.interp`, the ones CREDIT's rollout
+uses), linear in log pressure with that step's surface pressure, and then
+averaged into daily means. Points below the surface are left blank rather
+than extrapolated, so 1000 hPa has gaps over high ground. A 3D variable
+therefore needs surface pressure (SP) in the run.
+
+**Geopotential (z).** CAMulator doesn't output geopotential, so for a run on
+model levels it's derived the way CREDIT does: integrated up from CAM's
+surface geopotential through each step's virtual temperature (from t, qtot
+and sp), then put on pressure levels. Pick **z** in the sidebar to see it; it
+needs t, qtot and SP in the run. The sidebar lists z only when some model in
+the suite outputs it (CESM2-LE does). CESM2-LE gets the derived z on every
+level, in place of its Z500 alone, and it matches that Z500 to about 3 m RMS.
+CESM2-LE's qtot is water vapour only, while CAMulator's is total water. Output already on pressure levels, from the weather
 models, is used as it is. **Level** picks the level for the global mean and
 the maps.
 

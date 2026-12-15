@@ -49,7 +49,7 @@ write plotting code by hand.
 - **Climate Diagnostics** — for climate runs: global means, maps of period
   and seasonal means, and zonal means (latitude-pressure sections for 3D
   fields), with differences from a reference model, built on xcdat and
-  geocat-comp. The same tab submits the AMWG Diagnostics Framework (ADF) as a
+  miles-credit's vertical interpolation. The same tab submits the AMWG Diagnostics Framework (ADF) as a
   batch job, against CESM2-LE or observations.
 - **Metadata** — quick reference for a selected dataset: time range, grid
   size, available variables, number of forecast steps, etc.

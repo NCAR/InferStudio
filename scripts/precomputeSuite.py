@@ -172,7 +172,7 @@ def compute_climate(suite_dir):
         model_dir = suite_dir / model
         with xr.open_mfdataset(resolve_nc_glob(model_dir), engine='netcdf4',
                                data_vars='all') as ds:
-            variables = sorted(v for v in ds.data_vars if 'time' in ds[v].dims)
+            variables = climateDiagnostics.climate_variables(ds)
         for var in variables:
             if climateDiagnostics.load_climate(model_dir, var) is not None:
                 continue

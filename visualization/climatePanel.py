@@ -179,8 +179,11 @@ class ClimatePanel(param.Parameterized):
     # --- which models --- #
 
     def _models_with(self, var_name):
+        # Geopotential is derived for a run on model levels that lacks it.
         return sorted(m for m, meta in self.model_meta.items()
-                      if var_name in meta.get("vars2d", []) + meta.get("vars3d", []))
+                      if var_name in meta.get("vars2d", []) + meta.get("vars3d", [])
+                      or (var_name == cd.GEOPOTENTIAL
+                          and cd.meta_can_derive_geopotential(meta)))
 
     def _on_selection_change(self, event):
         if not self.compute_button.disabled:

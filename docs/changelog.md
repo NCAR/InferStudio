@@ -36,8 +36,10 @@ for deciding whether to upgrade.
   variable it shows global means through the run, maps of the mean over the
   whole run, a season, a year or a month, and zonal means (latitude-pressure
   sections for 3D fields), each with differences from a reference model. It
-  uses xcdat for area weights and regridding, and geocat-comp to put
-  CAMulator's and CESM2-LE's model levels on pressure levels. Results are
+  uses xcdat for area weights and regridding, and miles-credit's own
+  interpolation (`credit.interp`) to put CAMulator's and CESM2-LE's model
+  levels on pressure levels, each time step. Geopotential (z), which
+  CAMulator doesn't output, is derived from t, qtot and SP as CREDIT does. Results are
   saved with the suite (and precomputed for the nightly ClimateExample). The
   sub-tab also submits the AMWG Diagnostics Framework (ADF) as a
   Casper batch job, against CESM2-LE's monthly output or observations, and

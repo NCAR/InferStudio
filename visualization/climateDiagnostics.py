@@ -14,12 +14,19 @@ without reading the run again. Period means
 models are cheap to derive from them, so those are computed on the fly.
 
 Vertical: CAMulator and CESM2-LE write their 32 hybrid sigma-pressure levels
-as `model_level`. Each daily mean is put on pressure levels with geocat-comp's
-interp_hybrid_to_pressure, using that day's mean surface pressure; points
-below the surface are left missing rather than extrapolated. The AMWG
-diagnostics (ADF) do the same with monthly means; daily means keep a little
-more of the pressure variation. Output already on pressure levels (the
+as `model_level`. Each time step is put on pressure levels with miles-credit's
+own routines (credit.interp, as CREDIT's rollout does), linear in log
+pressure, using that step's surface pressure, and then averaged into daily
+means. Points below the surface are left missing rather than extrapolated,
+as the AMWG diagnostics (ADF) do. Output already on pressure levels (the
 weather models) is used as it is.
+
+Geopotential (z) isn't in CAMulator's output, so for a run on model levels
+it's derived, as CREDIT does: integrated up from the surface geopotential
+(PHIS, from CAMulator's statics file) through each step's virtual
+temperature, from t, the run's humidity (qtot) and sp, then put on pressure
+levels like any other field. A run that has z only on a few pressure levels
+(CESM2-LE's Z500) gets the derived z too, on all of them.
 
 Horizontal: global means use xcdat's area weights, from latitude/longitude
 bounds it adds where the file has none. Differences between models on
@@ -43,7 +50,7 @@ from visualization.earth2StudioVars import _resolve_dim, LAT_NAMES, LON_NAMES
 
 # Bump when what's computed changes; saved results with another version are
 # recomputed.
-CLIMATE_VERSION = 1
+CLIMATE_VERSION = 2   # 2: credit's interpolation, per time step
 # Not stats/climate: a separate ERA5-climatology comparison (ProductionInferStudio,
 # visualization/climateStatsPanel.py) saves there, under the same file names.
 CLIMATE_SUBDIR = "stats/climate_diagnostics"
@@ -79,6 +86,21 @@ CAM6_HYBM = np.array([
     0.713207691907883, 0.783669710159302, 0.831102818250656,
     0.864811271429062, 0.896237164735794, 0.92512384057045,
     0.951230525970459, 0.974335998296738, 0.992556095123291])
+
+# CAM6's 33 hybrid coefficients at layer interfaces (hyai in Pa, hybi),
+# top to bottom, as shipped with miles-credit, for deriving geopotential.
+CREDIT_LEVEL_FILE = "cesm_level_info.nc"
+# CAM6's surface geopotential (PHIS, m2 s-2) on CAMulator's 0.9x1.25 grid,
+# from the statics file CAMulator itself reads, in the shared model cache.
+CAMULATOR_STATICS = "camulator/b.e21.CREDIT_climate.statics_1.0deg_32levs_latlon_F32_hyai_fixed.nc"
+
+# Derived geopotential: its name, and the variables it's derived from.
+GEOPOTENTIAL = "z"
+GEOPOTENTIAL_ATTRS = {
+    "units": "m**2 s**-2",
+    "long_name": "Geopotential (derived from t, humidity and sp)",
+}
+HUMIDITY_NAMES = ("qtot", "q")
 
 # Days read at a time: 10 days of 6-hourly 3D output is ~300 MB.
 BLOCK_DAYS = 10
@@ -178,6 +200,73 @@ def _hybrid_coefficients(ds, nlev):
                      "they can't be put on pressure levels.")
 
 
+def _half_coefficients(ds, nlev):
+    """(hyai in Pa, hybi) at the nlev + 1 layer interfaces, top to bottom:
+    the dataset's own if it has them, else CAM6's from miles-credit."""
+    if "hyai" in ds and "hybi" in ds:
+        p0 = float(ds["P0"]) if "P0" in ds else CAM6_P0
+        return np.asarray(ds["hyai"], np.float64) * p0, np.asarray(ds["hybi"], np.float64)
+    import credit
+    path = Path(credit.__file__).parent / "metadata" / CREDIT_LEVEL_FILE
+    with xr.open_dataset(path) as lev:
+        hyai = np.asarray(lev["hyai"].values, np.float64)    # already in Pa
+        hybi = np.asarray(lev["hybi"].values, np.float64)
+    if len(hyai) != nlev + 1:
+        raise ValueError(f"No interface coefficients for its {nlev} model levels, "
+                         "so geopotential can't be derived.")
+    return hyai, hybi
+
+
+def surface_geopotential(lat, lon):
+    """CAM6's PHIS (m2 s-2) on the given lat/lon grid (CAMulator's and
+    CESM2-LE's 0.9x1.25), lined up by coordinate: the statics file runs
+    south to north, the model output north to south."""
+    from inference.earth2StudioRunner import MODEL_CACHE
+    path = Path(MODEL_CACHE) / CAMULATOR_STATICS
+    if not path.exists():
+        raise ValueError(f"Geopotential needs CAM's surface geopotential, from {path}, "
+                         "which isn't there; run CAMulator once to download it.")
+    with xr.open_dataset(path) as st:
+        phis = st["PHIS"]
+        if phis.sizes["latitude"] != len(lat) or phis.sizes["longitude"] != len(lon):
+            raise ValueError("Geopotential can only be derived on CAM's 0.9x1.25 grid.")
+        phis = phis.sel(latitude=lat, longitude=lon, method="nearest")
+        return np.ascontiguousarray(phis.values, dtype=np.float64)
+
+
+def _humidity_name(ds):
+    for name in HUMIDITY_NAMES:
+        if name in ds and vertical_dim(ds[name]) == MODEL_LEV_NAME:
+            return name
+    return None
+
+
+def can_derive_geopotential(ds):
+    """Whether a run's output has what geopotential is derived from:
+    temperature and humidity on model levels, and surface pressure."""
+    return ("t" in ds and vertical_dim(ds["t"]) == MODEL_LEV_NAME
+            and _humidity_name(ds) is not None
+            and _surface_pressure_name(ds) is not None)
+
+
+def meta_can_derive_geopotential(meta):
+    """can_derive_geopotential from a model's scanned metadata."""
+    dims = meta.get("level_dims", {})
+    vars2d = set(meta.get("vars2d", []))
+    return (dims.get("t") == MODEL_LEV_NAME
+            and any(dims.get(q) == MODEL_LEV_NAME for q in HUMIDITY_NAMES)
+            and bool(vars2d & {"sp", "ps", "PS"}))
+
+
+def climate_variables(ds):
+    """The variables a run's climate diagnostics can be computed for: its
+    own, plus derived geopotential where it can be."""
+    names = {v for v in ds.data_vars if "time" in ds[v].dims}
+    if can_derive_geopotential(ds):
+        names.add(GEOPOTENTIAL)
+    return sorted(names)
+
+
 def _surface_pressure_name(ds):
     for name in ("sp", "ps", "PS"):
         if name in ds:
@@ -192,8 +281,11 @@ def _day_keys(time_index):
 
 
 def variable_kind(ds, var_name):
-    """"surface", "pressure" (already on pressure levels) or "model"
-    (model levels, to be interpolated) for a variable in an open dataset."""
+    """"surface", "pressure" (already on pressure levels), "model" (model
+    levels, to be interpolated) or "derived" (geopotential, derived on model
+    levels and interpolated) for a variable in an open dataset."""
+    if var_name == GEOPOTENTIAL and can_derive_geopotential(ds):
+        return "derived"
     dim = vertical_dim(ds[var_name])
     if dim == PRES_NAME:
         return "pressure"
@@ -208,23 +300,36 @@ def compute_climate(model_dir, var_name, progress=None, cancelled=None):
     is called as blocks finish; `cancelled()` returning True stops early
     with RuntimeError. Returns the Dataset that save_climate writes.
     """
-    import geocat.comp as gc
-
     files = resolve_nc_glob(model_dir)
     with xr.open_mfdataset(files, engine="netcdf4", data_vars="all",
                            autoclose=True) as ds:
-        if var_name not in ds:
-            raise ValueError(f"{var_name} isn't in this model's output")
         lat_dim = _resolve_dim(ds, *LAT_NAMES)
         lon_dim = _resolve_dim(ds, *LON_NAMES)
         if lat_dim is None or lon_dim is None or "time" not in ds.dims:
             raise ValueError("expected time, latitude and longitude dimensions")
+        if var_name not in ds and not (var_name == GEOPOTENTIAL
+                                       and can_derive_geopotential(ds)):
+            raise ValueError(f"{var_name} isn't in this model's output")
         kind = variable_kind(ds, var_name)
-        field = ds[var_name]
-        units = field.attrs.get("units", "")
-        long_name = field.attrs.get("long_name", var_name)
+        lat = np.asarray(ds[lat_dim].values, dtype=np.float64)
+        lon = np.asarray(ds[lon_dim].values, dtype=np.float64)
+        weights = area_weights(lat, lon)
 
-        if kind == "model":
+        if kind == "derived":
+            # Read t and humidity; z is derived from them step by step.
+            field = None
+            temp_field = ds["t"]
+            q_field = ds[_humidity_name(ds)]
+            units = GEOPOTENTIAL_ATTRS["units"]
+            long_name = GEOPOTENTIAL_ATTRS["long_name"]
+            phis = surface_geopotential(lat, lon)
+            hyai_pa, hybi = _half_coefficients(ds, ds.sizes[MODEL_LEV_NAME])
+        else:
+            field = ds[var_name]
+            units = field.attrs.get("units", "")
+            long_name = field.attrs.get("long_name", var_name)
+
+        if kind in ("model", "derived"):
             ps_name = _surface_pressure_name(ds)
             if ps_name is None:
                 raise ValueError(
@@ -232,8 +337,8 @@ def compute_climate(model_dir, var_name, progress=None, cancelled=None):
                     "pressure (sp) to put them on pressure levels. Include SP "
                     "in the run's variables.")
             hyam, hybm, p0 = _hybrid_coefficients(ds, ds.sizes[MODEL_LEV_NAME])
-            hyam = xr.DataArray(hyam, dims=MODEL_LEV_NAME)
-            hybm = xr.DataArray(hybm, dims=MODEL_LEV_NAME)
+            hyam_pa = np.asarray(hyam, np.float64) * p0
+            hybm = np.asarray(hybm, np.float64)
             ps_field = ds[ps_name]
             ps_scale = 100.0 if ps_field.attrs.get("units", "Pa") in ("hPa", "mb") else 1.0
             plevs_pa = np.array(PLEVS_HPA, dtype=np.float64) * 100.0
@@ -241,9 +346,44 @@ def compute_climate(model_dir, var_name, progress=None, cancelled=None):
         elif kind == "pressure":
             out_levels = np.asarray(ds[PRES_NAME].values, dtype=np.float64)
 
-        lat = np.asarray(ds[lat_dim].values, dtype=np.float64)
-        lon = np.asarray(ds[lon_dim].values, dtype=np.float64)
-        weights = area_weights(lat, lon)
+        def model_level_array(da):
+            return np.ascontiguousarray(
+                da.transpose("time", MODEL_LEV_NAME, lat_dim, lon_dim).values,
+                dtype=np.float64)
+
+        def to_pressure(first, last):
+            """The block's time steps on pressure levels, (time, level, lat,
+            lon), missing below the surface: credit's log-pressure
+            interpolation of each step with that step's surface pressure,
+            after deriving geopotential if that's the variable."""
+            from credit.interp import (interp_hybrid_to_pressure_levels,
+                                       geopotential_from_model_vars)
+            steps = slice(first, last + 1)
+            ps = np.ascontiguousarray(
+                mask_unwritten(ps_field.isel(time=steps))
+                .transpose("time", lat_dim, lon_dim).values, np.float64) * ps_scale
+            if kind == "derived":
+                temp = model_level_array(mask_unwritten(temp_field.isel(time=steps)))
+                q = model_level_array(mask_unwritten(q_field.isel(time=steps)))
+            else:
+                values = model_level_array(mask_unwritten(field.isel(time=steps)))
+            out = np.full((ps.shape[0], len(plevs_pa)) + ps.shape[1:], np.nan)
+            for i in range(ps.shape[0]):
+                if not np.isfinite(ps[i]).any():
+                    continue        # an unwritten step
+                p_full = hyam_pa[:, None, None] + hybm[:, None, None] * ps[i]
+                if kind == "derived":
+                    p_half = hyai_pa[:, None, None] + hybi[:, None, None] * ps[i]
+                    col = geopotential_from_model_vars(phis, ps[i], temp[i], q[i], p_half)
+                else:
+                    col = values[i]
+                out[i] = interp_hybrid_to_pressure_levels(
+                    np.ascontiguousarray(col), np.ascontiguousarray(p_full), plevs_pa)
+                out[i][plevs_pa[:, None, None] > ps[i][None]] = np.nan
+            coords = {"time": ps_field["time"].values[steps], "level": out_levels,
+                      lat_dim: lat, lon_dim: lon}
+            return xr.DataArray(out, dims=("time", "level", lat_dim, lon_dim),
+                                coords=coords)
 
         keys = _day_keys(ds.indexes["time"])
         # Day -> its time-step positions, in time order.
@@ -268,11 +408,12 @@ def compute_climate(model_dir, var_name, progress=None, cancelled=None):
                 raise RuntimeError("cancelled")
             block = day_list[b:b + BLOCK_DAYS]
             first, last = days[block[0]][0], days[block[-1]][-1]
-            data = mask_unwritten(field.isel(time=slice(first, last + 1))).load()
-            if kind == "model":
-                ps = mask_unwritten(ps_field.isel(time=slice(first, last + 1))).load() * ps_scale
+            if kind in ("model", "derived"):
+                data = to_pressure(first, last)
+            else:
+                data = mask_unwritten(field.isel(time=slice(first, last + 1))).load()
 
-            means, ps_means, kept = [], [], []
+            means, kept = [], []
             for key in block:
                 idx = [i - first for i in days[key]]
                 with warnings.catch_warnings():
@@ -281,21 +422,11 @@ def compute_climate(model_dir, var_name, progress=None, cancelled=None):
                 if bool(m.isnull().all()):
                     continue        # a day with no data (CESM2-LE's 29 Feb)
                 means.append(m)
-                if kind == "model":
-                    ps_means.append(ps.isel(time=idx).mean("time", skipna=True))
                 kept.append(key)
             if not kept:
                 continue
             daily = xr.concat(means, dim="time")
-            if kind == "model":
-                ps_daily = xr.concat(ps_means, dim="time")
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore")
-                    daily = gc.interp_hybrid_to_pressure(
-                        daily, ps_daily, hyam, hybm, p0=p0, new_levels=plevs_pa,
-                        lev_dim=MODEL_LEV_NAME, method="log", extrapolate=False)
-                daily = daily.rename({"plev": "level"}).assign_coords(level=out_levels)
-            elif kind == "pressure":
+            if kind == "pressure":
                 daily = daily.rename({PRES_NAME: "level"})
             daily = as_2d(daily).astype(np.float64)
             dims = ("time", "level", "lat", "lon") if kind != "surface" else ("time", "lat", "lon")
@@ -356,11 +487,15 @@ def compute_climate(model_dir, var_name, progress=None, cancelled=None):
         computed_at=datetime.now().isoformat(timespec="minutes"),
         sources=json.dumps(_source_fingerprint(model_dir)),
     )
-    if kind == "model":
+    if kind in ("model", "derived"):
         out.attrs["vertical"] = (
-            "daily means interpolated from model levels to pressure levels "
-            "(geocat-comp interp_hybrid_to_pressure, log pressure, no "
-            "extrapolation below the surface)")
+            "each time step interpolated from model levels to pressure levels "
+            "(miles-credit interp_hybrid_to_pressure_levels, linear in log "
+            "pressure, missing below the surface), then averaged into daily means")
+    if kind == "derived":
+        out.attrs["derived"] = (
+            "geopotential derived on model levels from t, humidity, sp and CAM's "
+            "PHIS (miles-credit geopotential_from_model_vars)")
     return out
 
 
