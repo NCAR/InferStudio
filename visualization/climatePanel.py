@@ -14,6 +14,9 @@ Batch (see adfJob): the AMWG Diagnostics Framework, the CAM team's
 standard evaluation, against CESM2-LE's monthly output or observations.
 """
 
+import base64
+import io
+import struct
 import threading
 import time
 import weakref
@@ -42,6 +45,63 @@ REFERENCE_NOTE = (
     "year or more, it shows how the climates differ.")
 
 _COLORS = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+
+# Resolution the figures are drawn at. They're shown no wider than this
+# makes them, so they stay sharp, and narrower when the window is.
+FIGURE_DPI = 110
+# ADF draws its figures at 300 dpi, too large to show at their own size.
+ADF_FIGURE_MAX_WIDTH = 1100
+
+
+class FigurePane:
+    """A figure shown as an <img> that fits the width it's given.
+
+    Panel's Matplotlib and PNG panes size themselves from the image's own
+    pixel width, and inside the Analysis tab's sub-tabs that width pushed
+    the layout wider than the window, cutting the right-hand side (and the
+    colorbars) off; with tight=True the box was also sized from the uncropped
+    figure, leaving wide empty margins. Here the PNG is cropped to its
+    contents, and the <img> takes the width of its container, up to the
+    image's own width, keeping its aspect ratio, so it never adds to the
+    layout's width.
+    """
+
+    def __init__(self, alt=""):
+        self.alt = alt
+        self.figure = None      # the last Matplotlib figure shown, for tests
+        self.pane = pn.pane.HTML("", sizing_mode="stretch_width", margin=(10, 0, 0, 0))
+
+    def show(self, fig):
+        """Show a Matplotlib figure (and close it), or nothing for None."""
+        self.figure = fig
+        if fig is None:
+            self.pane.object = ""
+            return
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=FIGURE_DPI, bbox_inches="tight",
+                    facecolor="white")
+        plt.close(fig)
+        self._set_png(buf.getvalue())
+
+    def show_file(self, path, max_width=None):
+        """Show a PNG file, or nothing for None."""
+        self.figure = None
+        if path is None:
+            self.pane.object = ""
+            return
+        with open(path, "rb") as f:
+            self._set_png(f.read(), max_width)
+
+    def _set_png(self, png, max_width=None):
+        # A PNG's width is the first field of its IHDR chunk.
+        width = struct.unpack(">I", png[16:20])[0]
+        if max_width:
+            width = min(width, max_width)
+        data = base64.b64encode(png).decode("ascii")
+        self.pane.object = (
+            f'<img src="data:image/png;base64,{data}" alt="{self.alt}" '
+            f'style="display:block;width:100%;max-width:{width}px;height:auto;'
+            'margin:0 auto;">')
 
 
 def _model_color(models, model):
@@ -86,9 +146,9 @@ class ClimatePanel(param.Parameterized):
         for w in (self.period_picker, self.reference_picker, self.level_picker):
             w.param.watch(self._on_view_change, "value")
 
-        self.series_pane = pn.pane.Matplotlib(sizing_mode="stretch_width", tight=True)
-        self.map_pane = pn.pane.Matplotlib(sizing_mode="stretch_width", tight=True)
-        self.zonal_pane = pn.pane.Matplotlib(sizing_mode="stretch_width", tight=True)
+        self.series_pane = FigurePane("Global mean through the run")
+        self.map_pane = FigurePane("Maps of the period mean")
+        self.zonal_pane = FigurePane("Zonal means")
         self.note = pn.pane.Alert(REFERENCE_NOTE, alert_type="info", visible=False)
 
         self.results = {}           # model -> saved diagnostics (xr.Dataset)
@@ -317,7 +377,7 @@ class ClimatePanel(param.Parameterized):
     def _render(self):
         if not self.results:
             for pane in (self.series_pane, self.map_pane, self.zonal_pane):
-                pane.object = None
+                pane.show(None)
             return
         try:
             self._render_series()
@@ -347,8 +407,7 @@ class ClimatePanel(param.Parameterized):
         ax.grid(alpha=0.3)
         fig.autofmt_xdate()
         fig.tight_layout()
-        self.series_pane.object = fig
-        plt.close(fig)
+        self.series_pane.show(fig)
 
     def _period(self):
         return self._periods.get(self.period_picker.value, [])
@@ -377,10 +436,10 @@ class ClimatePanel(param.Parameterized):
         units, long_name = self._units()
         means = self._period_means()
         if not means:
-            self.map_pane.object = None
+            self.map_pane.show(None)
             return
         ref, diffs = self._differences(means)
-        ncols = min(3, max(len(means), len(diffs)))
+        ncols = min(2, max(len(means), len(diffs)))
         nrows = -(-len(means) // ncols) + (-(-len(diffs) // ncols) if diffs else 0)
         fig, axes = plt.subplots(nrows, ncols, figsize=(5.2 * ncols, 2.9 * nrows),
                                  squeeze=False)
@@ -412,8 +471,7 @@ class ClimatePanel(param.Parameterized):
                 fig.colorbar(im, ax=ax, shrink=0.85, label=units)
         fig.suptitle(f"{long_name}{self._level_text()}, {self.period_picker.value}")
         fig.tight_layout()
-        self.map_pane.object = fig
-        plt.close(fig)
+        self.map_pane.show(fig)
 
     @staticmethod
     def _draw_map(ax, field, cmap, vmin, vmax):
@@ -435,7 +493,7 @@ class ClimatePanel(param.Parameterized):
         units, long_name = self._units()
         means = self._period_means(at_level=False)
         if not means:
-            self.zonal_pane.object = None
+            self.zonal_pane.show(None)
             return
         ref, diffs = self._differences(means)
         if all("level" not in f.dims for f in means.values()):
@@ -467,13 +525,12 @@ class ClimatePanel(param.Parameterized):
             ax.grid(alpha=0.3)
         fig.suptitle(f"{long_name}, {self.period_picker.value}")
         fig.tight_layout()
-        self.zonal_pane.object = fig
-        plt.close(fig)
+        self.zonal_pane.show(fig)
 
     def _render_zonal_sections(self, means, ref, diffs, units, long_name):
         means = {m: f for m, f in means.items() if "level" in f.dims}
         diffs = {m: d for m, d in diffs.items() if "level" in d.dims}
-        ncols = min(3, max(len(means), len(diffs)))
+        ncols = min(2, max(len(means), len(diffs)))
         nrows = -(-len(means) // ncols) + (-(-len(diffs) // ncols) if diffs else 0)
         fig, axes = plt.subplots(nrows, ncols, figsize=(5.2 * ncols, 3.3 * nrows),
                                  squeeze=False)
@@ -501,8 +558,7 @@ class ClimatePanel(param.Parameterized):
                 fig.colorbar(im, ax=ax, shrink=0.85, label=units)
         fig.suptitle(f"Zonal mean {long_name}, {self.period_picker.value}")
         fig.tight_layout()
-        self.zonal_pane.object = fig
-        plt.close(fig)
+        self.zonal_pane.show(fig)
 
     @staticmethod
     def _draw_section(ax, zm, cmap, vmin, vmax):
@@ -533,9 +589,9 @@ class ClimatePanel(param.Parameterized):
             self.status,
             pn.Row(self.period_picker, self.reference_picker, self.level_picker),
             self.note,
-            self.series_pane,
-            self.map_pane,
-            self.zonal_pane,
+            self.series_pane.pane,
+            self.map_pane.pane,
+            self.zonal_pane.pane,
             pn.layout.Divider(),
             self.adf.panel(),
             sizing_mode="stretch_width",
@@ -568,7 +624,8 @@ class AdfPanel:
         self.status = pn.pane.Markdown("")
         self.log = pn.pane.Markdown("", visible=False, sizing_mode="stretch_width")
         self.figure_picker = pn.widgets.Select(name="Figure", width=460, visible=False)
-        self.figure_pane = pn.pane.PNG(None, sizing_mode="stretch_width", visible=False)
+        self.figure_pane = FigurePane("ADF figure")
+        self.figure_pane.pane.visible = False
         self.table_pane = pn.pane.DataFrame(None, visible=False, sizing_mode="stretch_width",
                                             index=False, float_format="{:.4g}".format)
 
@@ -590,7 +647,7 @@ class AdfPanel:
     def refresh(self):
         """Show what can be run for the selected model, and the state and
         results of its job, if it has one."""
-        self.figure_picker.visible = self.figure_pane.visible = False
+        self.figure_picker.visible = self.figure_pane.pane.visible = False
         self.table_pane.visible = False
         self.log.visible = False
         self.cancel_button.visible = False
@@ -678,7 +735,7 @@ class AdfPanel:
             first = next((l for l in labels if "LatLon" in l), labels[0])
             self.figure_picker.options = labels
             self.figure_picker.value = first
-            self.figure_picker.visible = self.figure_pane.visible = True
+            self.figure_picker.visible = self.figure_pane.pane.visible = True
             self._on_figure(None)
         tables = job.tables()
         comp = [t for t in tables if t.name == "amwg_table_comp.csv"] or tables
@@ -691,7 +748,7 @@ class AdfPanel:
 
     def _on_figure(self, event):
         path = self._figures.get(self.figure_picker.value)
-        self.figure_pane.object = str(path) if path else None
+        self.figure_pane.show_file(path, ADF_FIGURE_MAX_WIDTH)
 
     def _start_polling(self):
         if self._poller is not None:
@@ -769,7 +826,7 @@ class AdfPanel:
             self.status,
             self.log,
             self.figure_picker,
-            self.figure_pane,
+            self.figure_pane.pane,
             self.table_pane,
             sizing_mode="stretch_width",
         )
