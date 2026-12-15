@@ -44,6 +44,7 @@ OUTPUT_VARS = {
        for name, cesm in (('u', 'U'), ('v', 'V'), ('t', 'T'), ('qtot', 'Q'))
        for k in range(32)},
     'sp':       ('PS', None, 1.0),
+    'msl':      ('PSL', None, 1.0),
     'mtuwlwrf': ('FLUT', None, 1.0),
     'z500':     ('Z500', None, GRAVITY),
     'tcwv':     ('TMQ', None, 1.0),

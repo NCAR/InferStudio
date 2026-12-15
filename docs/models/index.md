@@ -66,7 +66,8 @@ offers months that every selected model can start from.
 * - **CAMulator**
   - CAM states shipped with it: 1 January or 1 July, 1980-2014
   - NSF NCAR's CAM6 emulator, 1 degree, 32 model levels. Cyclic or transient
-    (1980-2014) forcing.
+    (1980-2014) forcing. MSL, Z500 and TCWV are derived after the run (see
+    below).
 * - **DLESyM v0** (`DLESyMv0_ISCCP_ERA5`)
   - ERA5 (ARCO), any month from February 1940 to December 2022
   - University of Washington's coupled atmosphere-ocean model on a HEALPix
@@ -141,13 +142,40 @@ it in CAMulator's layout and variable names.
 
 - Only the historical runs, 1850-2014, and only the 10 members that saved
   6-hourly U, V, T and Q (1011.001 to 1191.010), picked under Time Settings.
-- It writes U, V, T and Q on model levels, SP, OLR, Z500 and TCWV. Q is water
+- It writes U, V, T and Q on model levels, SP, MSL, OLR, Z500 and TCWV. Q is water
   vapour only, saved as `qtot` to compare with CAMulator's total water. There's
   no t2m: CESM2-LE saved it only daily.
 - Its calendar has no 29 February; steps on that day are NaN.
 - It's a free-running coupled run, so its weather doesn't follow CAMulator's or
   the observed weather: compare climatology and variability, not single days.
 - Like GFS it needs no GPU and runs in a CPU lane, or a CPU-only job on Casper.
+
+### Derived variables (CAMulator)
+
+CAMulator writes no sea-level pressure, geopotential or column water, so the
+Climate tab's **MSL**, **Z500** and **TCWV** are derived from its output after
+the run, by `derivedVars.py`, with miles-credit's own routines
+(`credit.interp`), and added to its CF file:
+
+- **Z500**: geopotential on the model levels, integrated up from CAM6's
+  surface geopotential through the virtual temperature (from t and qtot), then
+  interpolated to 500 hPa in log pressure, and extrapolated below the surface
+  as ECMWF and CREDIT do. It matches CESM2-LE's own Z500 to about 3 m RMS when
+  derived from CESM2-LE's fields.
+- **MSL**: CAM's own method (cpslec), from SP, the lowest level's T and the
+  surface geopotential. It matches CESM2-LE's own PSL exactly over the ocean
+  and to about 0.5 hPa RMS over land.
+- **TCWV**: the column integral of qtot. CAMulator's qtot is total water, so
+  this is total column water; cloud water is a small part of it. CAMulator
+  writes slightly negative qtot in places (about 2% of points a month into a
+  run), which counts as none. From CESM2-LE's fields, whose qtot is vapour
+  only, it matches CESM2-LE's own TCWV to 0.001 kg m⁻².
+
+They need T and Q on every level (MSL only the lowest T) and SP, which are
+saved too. Those that weren't selected are left out of the CF file and read
+from the raw output instead. The derivation runs in InferStudio's own
+environment, since CAMulator's lacks miles-credit, after the run's CF
+conversion; if it fails, the run's other output is unaffected.
 
 ## Runner architecture
 

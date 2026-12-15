@@ -1,6 +1,10 @@
 from inference.modelRunner import ModelRunner
 from datetime import datetime, timedelta
 import os
+import re
+import shlex
+
+from derivedVars import derivable, inputs_for
 
 # This checkout (SandboxInferStudio or ProductionInferStudio), where the
 # job scripts import cf_convert from.
@@ -465,7 +469,8 @@ class Earth2StudioRunner(ModelRunner):
         if config["model"] in MODEL_OUTPUT_VARS:
             model = config["model"]
             chosen = self._translateVars(config["ua_vars"] + config["surface_vars"], model)
-            if not [v for v in chosen if v in MODEL_OUTPUT_VARS[model]]:
+            if not [v for v in chosen
+                    if v in MODEL_OUTPUT_VARS[model] or v in derivable(model)]:
                 return (f"Error: {model} writes none of the selected variables. "
                         "See its button's tooltip for what it has.")
 #        if not selected:
@@ -498,6 +503,18 @@ class Earth2StudioRunner(ModelRunner):
         # Selected variables the model doesn't write, reported in its log.
         missing = [label for label in config["ua_vars"] + config["surface_vars"]
                    if not self._translateVars([label], model_name)]
+        # Variables derived after the run (derivedVars) from others the
+        # model writes, which are saved too; those saved only for that are
+        # kept out of the CF file (cf_convert) and read from the raw one.
+        derived = [v for v in all_vars if v in derivable(model_name)]
+        input_only = []
+        if derived:
+            selected = [v for v in all_vars if v not in derived]
+            needed = inputs_for(model_name, derived)
+            base = lambda v: re.sub(r'\d+k$', '', v)
+            chosen = {base(v) for v in selected}
+            input_only = [v for v in needed if base(v) not in chosen]
+            all_vars = list(dict.fromkeys(selected + needed))
         if model_name in MODEL_OUTPUT_VARS:
             missing += [v for v in all_vars if v not in MODEL_OUTPUT_VARS[model_name]]
             all_vars = [v for v in all_vars if v in MODEL_OUTPUT_VARS[model_name]]
@@ -573,6 +590,8 @@ class Earth2StudioRunner(ModelRunner):
             "initial_conditions": initial_conditions,
             "forcing": config.get("forcing_mode") if model_name == 'CAMulator' else None,
             "variables": all_vars,
+            "variables_derived": derived,
+            "variables_input_only": input_only,
             "variables_not_written": missing,
             "run_changes": RUN_CHANGES.get(model_name),
             "python": python_bin,
@@ -717,9 +736,21 @@ except Exception as e:
         with open(script_path, 'w') as f:
             f.write(script)
 
-        #return f"python {script_path}"
-        #return f"{EARTH2STUDIO_PYTHON} {script_path}"
-        return f"{python_bin} {script_path}"
+        cmd = f"{python_bin} {script_path}"
+        if derived:
+            # The model environments lack miles-credit, so this runs in the
+            # job's own (InferStudio's) environment, once the run and its CF
+            # conversion have succeeded.
+            cf_nc = output_nc[:-3] + "_cf.nc"
+            derive = [shlex.quote(os.path.join(APP_DIR, "derivedVars.py")),
+                      shlex.quote(cf_nc), *derived, "--raw", shlex.quote(output_nc)]
+            cmd += f"""
+status=$?
+if [ $status -eq 0 ] && [ -f {shlex.quote(cf_nc)} ]; then
+    python {' '.join(derive)} || echo "WARNING: deriving {', '.join(derived)} failed; the rest of the output is unaffected."
+fi
+exit $status"""
+        return cmd
 
     def _dlesym_run_block(self, start, n_steps, hours, output_coords):
         """The rollout for DLESyM, which earth2studio's deterministic() can't

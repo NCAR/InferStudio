@@ -383,6 +383,16 @@ def make_cf_compliant(nc_path, suffix="_cf", run_info=None):
                 "and the lead times as forecast_period(time), in hours.")
         ds = _collapse_lead_time(ds)
 
+        # Fields saved only for derivedVars to derive others from stay in
+        # the raw file alone.
+        input_only = [v for v in (run_info or {}).get("variables_input_only", [])
+                      if v in ds.data_vars]
+        if input_only:
+            ds = ds.drop_vars(input_only)
+            steps.append(
+                f"Left out {', '.join(input_only)}, saved only to derive other "
+                "variables from; they're in the raw output file.")
+
         model_level_vars, rest = parse_model_level_groups(list(ds.data_vars))
         level_vars, surface_vars = parse_variable_groups(rest)
 

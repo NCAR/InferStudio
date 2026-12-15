@@ -23,6 +23,7 @@ from inference.commandRunner import CommandRunner
 
 from inference.milesCreditRunner import MilesCreditRunner, MilesCreditGen2Runner
 from inference.earth2StudioRunner import Earth2StudioRunner, MODEL_OUTPUT_VARS, MODEL_VAR_MAP
+from derivedVars import derivable
 from inference.forecastSourceRunner import ForecastSourceRunner, PHYSICAL_MODEL_LIST
 from inference.cesm2leRunner import (CESM2LERunner, CLIMATE_PHYSICAL_MODEL_LIST,
                                      OUTPUT_VARS as CESM2LE_OUTPUT_VARS)
@@ -127,7 +128,8 @@ MODEL_DESCRIPTIONS = {
     'CAMulator': (
         "NSF NCAR's emulator of the CAM6 climate model (1 degree, 6-hourly), "
         "run through Earth2Studio (PyTorch). Output is on its 32 model "
-        "levels, 1 at the model top; Q is total water. Starts only "
+        "levels, 1 at the model top; Q is total water. MSL, Z500 and TCWV "
+        "are derived from its output after the run. Starts only "
         "from its shipped CAM states: 00Z on 1 January or 1 July, 1980-2014."
     ),
     'DLESyMv0_ISCCP_ERA5': (
@@ -168,7 +170,7 @@ def model_writes(model, name):
     have = CESM2LE_OUTPUT_VARS if model == 'CESM2-LE' else MODEL_OUTPUT_VARS.get(model)
     if have is None:
         return bool(names)
-    return any(n in have for n in names)
+    return any(n in have or n in derivable(model) for n in names)
 
 
 def unwritten_variables(models, names):
@@ -1332,7 +1334,8 @@ class WeatherTab(ModelTab):
 
 # Diagnostics offered on the Climate tab, button label -> output name, which
 # earth2StudioRunner's MODEL_VAR_MAP translates for models that call it
-# something else; a model without one leaves it out. Names ending in digits
+# something else; a model without one leaves it out. CAMulator's MSL, Z500
+# and TCWV are derived after its run (derivedVars). Names ending in digits
 # are read as pressure levels by the Visualization tab (z500 -> z at
 # 500 hPa), except for those ending in a leading zero, like tp06 or e06.
 CLIMATE_SURFACE_VARS = {
@@ -1344,6 +1347,7 @@ CLIMATE_SURFACE_VARS = {
     'High Cloud': 'hcc',
     'Mid Cloud': 'mcc',
     'Low Cloud': 'lcc',
+    'MSL': 'msl',
     'Z500': 'z500',
     'T850': 't850',
     'TCWV': 'tcwv',

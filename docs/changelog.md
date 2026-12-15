@@ -13,6 +13,10 @@ for deciding whether to upgrade.
 
 ### Added
 
+- The **Climate** sub-tab of the Inference tab can save MSL. CAMulator's MSL,
+  Z500 and TCWV are derived after its run with miles-credit's routines
+  (`derivedVars.py`), and CESM2-LE's MSL is its own PSL.
+
 - The **Weather** sub-tab of the Inference tab can save MSL, Z500, TCWV, 6-hour
   precipitation (AIFS only) and the 10 m wind components. A model that doesn't
   have a variable greys its button out, or turns it orange when only some of
